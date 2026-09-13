@@ -58,7 +58,7 @@ export type PreparedScene = {
   readonly buildings: readonly PreparedObstacle[];
   readonly vegetation: readonly PreparedObstacle[];
   readonly limitations: readonly Failure[];
-  /** Ground elevation datum under the scene origin, metres (0 without a DEM). */
+  /** True when a DEM was supplied. */
   readonly hasTerrain: boolean;
 };
 

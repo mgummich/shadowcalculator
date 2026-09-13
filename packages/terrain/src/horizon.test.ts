@@ -146,7 +146,9 @@ describe("horizon march", () => {
     expect(drop).toBeCloseTo(curvatureDrop(d), 6);
   });
 
-  it("fails on a DEM hole along the ray instead of marching through it", () => {
+  it("stops at a DEM hole along the ray and reports truncation, not an error", () => {
+    // home.x+1 covers roughly 500..900 m east at z=14 near Berlin; the hole
+    // truncates the march well short of the 3000 m requested.
     const grid = eastwardGrid(() => 0);
     const holed: ElevationGrid = {
       ...grid,
@@ -160,9 +162,52 @@ describe("horizon march", () => {
       maxDistanceMetres: 3000,
       stepMetres: 50,
     });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.truncation).toBeDefined();
+    expect(r.value.truncation?.kind).toBe("data-limitation");
+    expect(r.value.truncation?.detail).toContain("3000 m requested");
+    // Marched distance is strictly less than what was requested.
+    expect(r.value.sampleCount * r.value.stepMetres).toBeLessThan(3000);
+  });
+
+  it("does not truncate when the march stays fully inside coverage", () => {
+    const grid = eastwardGrid(() => 0);
+    const r = marchTerrainHorizon(grid, {
+      lon: observer.lon,
+      lat: observer.lat,
+      heightAboveGround: 1.5,
+      azimuthRad: EAST,
+      maxDistanceMetres: 500,
+      stepMetres: 50,
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.truncation).toBeUndefined();
+    expect(r.value.sampleCount).toBe(10);
+  });
+
+  it("still errs on a genuinely malformed tile (size mismatch), not a truncation", () => {
+    const grid = eastwardGrid(() => 0);
+    const badTile = grid.tiles.get(tileKey(home.x + 1, home.y))!;
+    const malformed: ElevationGrid = {
+      ...grid,
+      tiles: new Map([...grid.tiles]).set(tileKey(home.x + 1, home.y), {
+        ...badTile,
+        width: SIZE + 1,
+      }),
+    };
+    const r = marchTerrainHorizon(malformed, {
+      lon: observer.lon,
+      lat: observer.lat,
+      heightAboveGround: 1.5,
+      azimuthRad: EAST,
+      maxDistanceMetres: 3000,
+      stepMetres: 50,
+    });
     expect(r.ok).toBe(false);
     if (r.ok) return;
-    expect(r.failure.kind).toBe("data-limitation");
+    expect(r.failure.kind).toBe("malformed-input");
   });
 
   it("is deterministic: identical inputs give identical output", () => {

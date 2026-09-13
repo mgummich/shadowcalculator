@@ -86,7 +86,19 @@ export type Failure =
   | { kind: "malformed-input"; detail: string; source?: string }
   | { kind: "provider-unavailable"; detail: string; provider: string }
   | { kind: "unsupported-capability"; detail: string }
-  | { kind: "data-limitation"; detail: string };
+  | {
+      kind: "data-limitation";
+      detail: string;
+      /**
+       * Set only for a terrain-march truncation (see `@opensun/terrain`'s
+       * `TerrainHorizon.truncation`): the distance actually marched and the
+       * distance requested, as numbers, so a caller collapsing many
+       * per-azimuth truncations into one summary line never has to parse
+       * them back out of `detail`.
+       */
+      marchedMetres?: number;
+      maxDistanceMetres?: number;
+    };
 
 export type Result<T> = { ok: true; value: T } | { ok: false; failure: Failure };
 

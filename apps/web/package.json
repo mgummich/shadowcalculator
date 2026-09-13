@@ -10,7 +10,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@opensun/analysis": "*",
+    "@opensun/data-model": "*",
+    "@opensun/geometry": "*",
+    "@opensun/shadow-cpu": "*",
     "@opensun/solar": "*",
+    "@opensun/terrain": "*",
     "maplibre-gl": "^5.6.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"

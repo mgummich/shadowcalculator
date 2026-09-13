@@ -108,7 +108,7 @@ export function visibilityAt(
   sun: SunAngles,
   terrain?: TerrainInput,
 ): Result<PointVisibility> {
-  const limitations = prepared.limitations;
+  let limitations = prepared.limitations;
   const done = (occlusion: Occlusion, attenuation: number): Result<PointVisibility> =>
     ok({
       sunny: attenuation >= SUNNY_TRANSMISSION_THRESHOLD,
@@ -132,6 +132,13 @@ export function visibilityAt(
         : { maxDistanceMetres: terrain.maxDistanceMetres }),
     });
     if (!horizon.ok) return horizon;
+    // The march may have stopped short of the requested distance because it
+    // walked off DEM coverage. That is not a failure of this query — the
+    // horizon within coverage is still valid — but the caller must be able to
+    // see that terrain beyond the marched distance is unknown, not clear.
+    if (horizon.value.truncation !== undefined) {
+      limitations = [...limitations, horizon.value.truncation];
+    }
     if (isSunBlockedByTerrain(horizon.value, sun.altitudeRad)) {
       return done(
         { kind: "terrain", horizonAltitudeRad: horizon.value.horizonAltitudeRad },

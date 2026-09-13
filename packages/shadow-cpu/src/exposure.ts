@@ -88,6 +88,32 @@ export function pointExposure(scene: Scene, request: ExposureRequest): Result<Ex
   let sunnySamples = 0;
   let runStart: number | null = null;
   let previous = 0;
+  // Per-sample limitations (e.g. terrain-march truncation at one azimuth) are
+  // not implied by the instant `now` sample alone — a truncation found only at
+  // 9am must still be visible on a result summarising the whole day. Keyed and
+  // sorted for a deterministic, de-duplicated set (AGENTS.md: determinism).
+  const sampleLimitations = new Map<string, Failure>();
+  // Terrain truncation is collapsed separately: the marched distance AND the
+  // missing-tile id in `detail` both vary per azimuth, so the generic
+  // `kind:detail` key above never de-dupes it — on a real DEM grid that is one
+  // red <li> per sample (measured: 112 for a single day), which is not
+  // "provenance visible", it is noise. One fixed key, keeping the closest
+  // (smallest) marched distance and how many samples hit it.
+  let terrainTruncation: { marchedMetres: number; maxDistanceMetres: number; count: number } | null = null;
+  const recordLimitation = (f: Failure): void => {
+    if (f.kind === "data-limitation" && f.marchedMetres !== undefined && f.maxDistanceMetres !== undefined) {
+      terrainTruncation =
+        terrainTruncation === null
+          ? { marchedMetres: f.marchedMetres, maxDistanceMetres: f.maxDistanceMetres, count: 1 }
+          : {
+              marchedMetres: Math.min(terrainTruncation.marchedMetres, f.marchedMetres),
+              maxDistanceMetres: f.maxDistanceMetres,
+              count: terrainTruncation.count + 1,
+            };
+      return;
+    }
+    sampleLimitations.set(`${f.kind}:${f.detail}`, f);
+  };
 
   for (let k = 0; ; k++) {
     const t = start + Math.round(k * stepMs);
@@ -97,6 +123,7 @@ export function pointExposure(scene: Scene, request: ExposureRequest): Result<Ex
     if (sun.altitudeRad <= 0) belowHorizonSamples++;
     const v = visibilityAt(prepared.value, origin.value, observer, sun, terrain);
     if (!v.ok) return v;
+    for (const f of v.value.limitations) recordLimitation(f);
     if (v.value.sunny) {
       sunnySamples++;
       if (runStart === null) runStart = t - half;
@@ -111,11 +138,29 @@ export function pointExposure(scene: Scene, request: ExposureRequest): Result<Ex
   const nowSun = resolveSun(observer, now);
   const nowVisibility = visibilityAt(prepared.value, origin.value, observer, nowSun, terrain);
   if (!nowVisibility.ok) return nowVisibility;
+  for (const f of nowVisibility.value.limitations) recordLimitation(f);
 
   const after = (times: readonly number[]): number | null => {
     for (const t of times) if (t > now) return t;
     return null;
   };
+
+  if (terrainTruncation !== null) {
+    const { marchedMetres, maxDistanceMetres, count } = terrainTruncation;
+    sampleLimitations.set("data-limitation:terrain-truncation", {
+      kind: "data-limitation",
+      detail:
+        `terrain horizon march truncated as close as ${Math.round(marchedMetres)} m of ` +
+        `${Math.round(maxDistanceMetres)} m requested at ${count} of ${sampleCount} samples ` +
+        `(DEM coverage edge)`,
+      marchedMetres,
+      maxDistanceMetres,
+    });
+  }
+
+  const limitations = [...sampleLimitations.values()].sort((a, b) =>
+    a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.detail < b.detail ? -1 : a.detail > b.detail ? 1 : 0,
+  );
 
   return ok({
     sunnyNow: nowVisibility.value.sunny,
@@ -127,6 +172,6 @@ export function pointExposure(scene: Scene, request: ExposureRequest): Result<Ex
     sampleCount,
     belowHorizonSamples,
     window: { start, end },
-    limitations: prepared.value.limitations,
+    limitations,
   });
 }

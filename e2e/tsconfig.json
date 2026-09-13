@@ -4,7 +4,7 @@
     "composite": false,
     "declaration": false,
     "noEmit": true,
-    "types": ["node"],
+    "types": ["node", "geojson"],
     "lib": ["ES2022", "DOM"]
   },
   "include": ["**/*.ts", "../playwright.config.ts", "../apps/web/src/diagnostics.ts"]

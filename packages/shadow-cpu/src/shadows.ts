@@ -12,7 +12,7 @@
 import { ok, type Failure, type Result, type Scene } from "@opensun/data-model";
 import type { PrismShadow } from "@opensun/geometry";
 import { projectPrismShadow } from "@opensun/geometry";
-import { prepareScene, type ObstacleClass, type TerrainInput } from "./scene.js";
+import { groundElevation, prepareScene, type ObstacleClass, type TerrainInput } from "./scene.js";
 import { resolveSun, sunDirectionENU, type SunAngles, type When } from "./visibility.js";
 
 export type ObstacleShadow = {
@@ -35,10 +35,23 @@ export type SceneShadows = {
 
 /**
  * Project every obstacle in `scene` onto the horizontal plane `planeHeight`
- * (metres in the scene's vertical datum — 0 is the shared datum when no DEM is
- * supplied). Obstacles whose shadow does not reach the plane, and a sun at or
- * below the projection's altitude floor, come back as `kind: "none"` pieces
- * carrying the reason; nothing is silently dropped.
+ * (metres in the scene's vertical datum). Obstacles whose shadow does not
+ * reach the plane, and a sun at or below the projection's altitude floor,
+ * come back as `kind: "none"` pieces carrying the reason; nothing is silently
+ * dropped.
+ *
+ * `planeHeight` default: ground elevation at `scene.origin` — the SAME datum
+ * `prepareScene` used to place every obstacle's `baseHeight`/`roofHeight` (0
+ * when no DEM is supplied). Obstacles are prism heights above real ground
+ * (see scene.ts), so the shadow plane must sit on that same ground, not at 0,
+ * or every shadow is offset by (groundElevation - 0) / tan(altitude) — tens to
+ * hundreds of metres with a DEM. An explicitly passed `planeHeight` always
+ * wins over this default.
+ *
+ * Remaining limitation: this is still ONE flat plane at one elevation. On a
+ * sloped scene the shadow is only correct where the ground equals that
+ * elevation; elsewhere it lands at the wrong height. Reported in `limitations`
+ * whenever a DEM is supplied.
  */
 export function projectedShadows(
   scene: Scene,
@@ -53,7 +66,9 @@ export function projectedShadows(
 ): Result<SceneShadows> {
   const prepared = prepareScene(scene, options.terrain);
   if (!prepared.ok) return prepared;
-  const planeHeight = options.planeHeight ?? 0;
+  const originGround = groundElevation(options.terrain, scene.origin.lon, scene.origin.lat);
+  if (!originGround.ok) return originGround;
+  const planeHeight = options.planeHeight ?? originGround.value;
   const where = options.at ?? scene.origin;
   const sun = resolveSun({ ...where, heightAboveGround: 0 }, when);
   const dir = sunDirectionENU(sun);
@@ -71,5 +86,17 @@ export function projectedShadows(
       });
     }
   }
-  return ok({ sun, planeHeight, shadows, limitations: prepared.value.limitations });
+  const limitations = prepared.value.hasTerrain
+    ? [
+        ...prepared.value.limitations,
+        {
+          kind: "data-limitation" as const,
+          detail:
+            `shadows are projected onto one flat plane at ${planeHeight.toFixed(2)} m` +
+            (options.planeHeight === undefined ? " (ground elevation at the scene origin)" : "") +
+            "; on sloped terrain the shadow lands at the wrong height away from the origin",
+        },
+      ]
+    : prepared.value.limitations;
+  return ok({ sun, planeHeight, shadows, limitations });
 }

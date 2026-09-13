@@ -6,23 +6,12 @@
  * pure analysis with nothing rendered.
  */
 export type { Tile } from "./tile.js";
-export {
-  MAX_MERCATOR_LAT_DEG,
-  lonLatToTile,
-  lonLatToTileFraction,
-  tilePixelToLonLat,
-  tileResolutionMetres,
-  tileToLonLat,
-} from "./tile.js";
+export { lonLatToTile, lonLatToTileFraction, tilePixelToLonLat } from "./tile.js";
 export type { DemEncoding, DemTile } from "./dem.js";
-export { decodeDemPixel, decodeDemTile } from "./dem.js";
+export { decodeDemPixel } from "./dem.js";
 export type { ElevationGrid } from "./grid.js";
 export { sampleElevation, tileKey } from "./grid.js";
 export type { HorizonMarchOptions, TerrainHorizon } from "./horizon.js";
-export {
-  DEFAULT_REFRACTION_COEFFICIENT,
-  EARTH_RADIUS_M,
-  curvatureDrop,
-  isSunBlockedByTerrain,
-  marchTerrainHorizon,
-} from "./horizon.js";
+export { EARTH_RADIUS_M, isSunBlockedByTerrain, marchTerrainHorizon } from "./horizon.js";
+export type { DemSource, ElevationGridLoad, LoadElevationGridRequest } from "./source.js";
+export { TERRARIUM_SOURCE, decodeImageBitmap, loadElevationGrid } from "./source.js";

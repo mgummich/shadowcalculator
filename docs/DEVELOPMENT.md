@@ -29,7 +29,7 @@ reproducible. All params are optional; unknown params are ignored.
 | `lat` | degrees, WGS84 | `[-90, 90]` | `48.1372` | Initial map centre latitude. |
 | `lon` | degrees, WGS84 | `[-180, 180]` | `11.5756` | Initial map centre longitude. |
 | `zoom` | number | `[0, 24]` | `4` | Initial map zoom. |
-| `scene` | string | — | none | Reserved: named reference scene id. Not read yet — no scenes exist. |
+| `scene` | string | one of `solar`, `buildings`, `terrain`, `shadows`, `exposure` | none | Loads a bundled synthetic scene from `apps/web/src/verify-scenes.ts`. No network, no clock — the run is reproducible. An unknown id is a param error, not a crash. |
 
 The query string is a trust boundary. An out-of-range or unparseable value is
 **rejected, never clamped**: the app falls back to the default, lists the
@@ -84,10 +84,16 @@ Measured for real today:
 - `state`, `paramErrors`, `errors`, `unhandledRejections`, plus harness-side
   `consoleErrors` / `pageErrors`.
 
-Reported as `null` with a reason in `reasons` until the owning package lands:
-`obstacleCount`, `terrainStatus`, `providerFailures`, `backend`, `queryTimingsMs`.
-**Never replace a `null` with a placeholder number.** `state` and `map.styleUrl` are
-`null` before the app mounts — not `0,0` and not `""`, which are real values.
+Now wired and non-null once a scene is loaded: `obstacleCount`, `terrainStatus`,
+`providerFailures`, `backend` (always `"cpu"` — there is no GPU path), `queryTimingsMs`,
+`analysis` and `shadowGeoJson`. The last is the unprocessed GeoJSON handed to MapLibre,
+exposed so the e2e shadow assertion reads the engine's own output rather than
+tile-simplified `queryRenderedFeatures` or React internals.
+
+The rule still holds: a field that is genuinely unavailable stays `null` WITH a reason
+in `reasons`. **Never replace a `null` with a placeholder number.** `state` and
+`map.styleUrl` are `null` before the app mounts — not `0,0` and not `""`, which are
+real values.
 
 ### Science seam
 
@@ -102,8 +108,10 @@ prove the wiring, not the algorithm — accuracy is `packages/solar`'s own suite
 MapLibre demo tiles (`https://demotiles.maplibre.org/style.json`) — vector, no API
 key, no sign-up. Underlying data is Natural Earth (public domain). The style's own
 attribution string is blank, so `ATTRIBUTIONS` in `apps/web/src/app.tsx` lists the
-sources explicitly; wave 2 appends its OSM/DEM entries to that array and the
-attribution control renders them.
+sources explicitly. `buildAttribution()` returns credit DATA (label + href), rendered
+as plain JSX — a source's own strings can never become markup. A source is credited
+only when its `status` is `"loaded"`: a failed fetch contributed no data, so crediting
+it would be misattribution. It is reported as a failure in the panel instead.
 
 `maplibre-gl/LICENSE.txt` is copied from the installed package into the bundle at
 `/licenses/maplibre-gl-LICENSE.txt` by a Vite plugin (and served in dev), and linked

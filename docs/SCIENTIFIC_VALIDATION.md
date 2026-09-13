@@ -189,3 +189,44 @@ npx vitest run packages/solar validation
 
 pvlib is **not** required to run the tests — the reference table is committed. pvlib is
 only needed to regenerate it.
+
+## 8. Scene-level reference fixtures
+
+Sections 1–7 cover sun position alone. The geometry, terrain and exposure layers are
+pinned separately by `validation/reference-scenes/`, which asserts hand-derived
+invariants rather than snapshots of engine output. A snapshot would pass forever and
+prove nothing; every expectation below is computable on paper.
+
+| ID | Invariant | Asserted value |
+| --- | --- | --- |
+| REF-01 | Level-ground shadow length is `height / tan(altitude)` | 10 m cube at 45° → exactly 10.0 m; at 30° → 17.320508075688775 m |
+| REF-02 | A point crosses a building's shadow edge as the sun rises | 45° shaded (`occlusion.kind` `building`, id `B`); `atan(2)` sunny (`clear`) |
+| REF-03 | A terrain ridge occludes a low sun and not a high one | 30° blocked (`terrain`), 60° clear |
+| REF-04 | The engine is deterministic | Identical deep-equal output across repeated calls, exposure included |
+| REF-04b | Sampling quantisation stays inside the documented bound | `\|Δh(1 min vs 10 min)\| ≤ (edges/2) × 10 min`; measured 5.0, 5.0, 4.0 min against 20, 10, 20 |
+| REF-05 | OSM tags map to the right height provenance | 4 buildings, 0 failures, `explicit` 12 m / `levels` 15 m / `inferred` 12 m / `default` 8 m |
+| REF-06 | Polar day and polar night are exact, not approximate | 69.65° N: 2024-06-21 → 24.0 h, `belowHorizonSamples` 0; 2024-12-21 → 0.0 h, no intervals |
+| REF-07 | Southern-hemisphere azimuth convention is not mirrored | Equinox local noon within 15° of north; a building north of the point shades it, the same building south does not |
+| REF-08 | The shadow plane sits on the DEM datum, not on zero | 10 m cube on 519 m ground at 45° still casts exactly 10.0 m |
+
+Tolerances: `TOL_M` 1e-6 m and `TOL_HOURS` 1e-9 h are floating-point round-trip only,
+not physics. `TOL_AZIMUTH_DEG` 15° in REF-07 covers the equation of time, since the
+fixture uses mean solar noon (up to ~16 min from true solar noon).
+
+REF-08 exists because the defect it pins shipped once: obstacles were placed on
+absolute DEM ground while the shadow plane defaulted to 0, throwing every shadow by
+`groundElevation / tan(altitude)` — about 287 m at a 61° sun in Munich. It was
+invisible in every DEM-less fixture and every screenshot taken without terrain.
+
+## 9. Limitations the user is shown
+
+These are real and are surfaced in the UI rather than hidden. Never present a result
+carrying one of these as full confidence.
+
+| Limitation | When | Consequence |
+| --- | --- | --- |
+| `no DEM supplied: the terrain horizon was not evaluated and all heights are taken relative to a single shared ground datum` | No DEM loaded | Terrain cannot occlude; heights are relative, not absolute |
+| `terrain horizon march truncated at N m of M m requested (...)` | The ray march leaves DEM coverage, at the instant queried OR at any sample across the day's exposure window | The horizon beyond N m is unknown, not "clear". Reported, never assumed empty. `pointExposure` accumulates this from every sample, not just `sunnyNow` — a truncation found only at 9am still shows on the day's total |
+| `shadows are projected onto one flat plane at H m` (+ `(ground elevation at the scene origin)` when `planeHeight` was not given explicitly) `; on sloped terrain the shadow lands at the wrong height away from the origin` | Any DEM-backed scene | Shadow position is exact only where ground equals the plane's elevation |
+| Sampling interval | Every exposure result | Each sun/shade edge carries up to ±(interval/2); the interval is always displayed |
+| `heightQuality` below `surveyed` | Most OSM buildings | Shadow length is only as good as the guessed height; the tier is always shown |

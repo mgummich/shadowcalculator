@@ -2,10 +2,17 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "jsx": "react-jsx",
-    "types": ["vite/client"],
+    "types": ["vite/client", "geojson"],
     "outDir": "dist/tsc",
     "rootDir": "src"
   },
-  "references": [{ "path": "../../packages/solar" }],
+  "references": [
+    { "path": "../../packages/solar" },
+    { "path": "../../packages/analysis" },
+    { "path": "../../packages/data-model" },
+    { "path": "../../packages/geometry" },
+    { "path": "../../packages/shadow-cpu" },
+    { "path": "../../packages/terrain" }
+  ],
   "include": ["src"]
 }

@@ -8,23 +8,28 @@ already decided.
 ## Layers
 
 ```
-provider-osm / provider-dem        external fetch + parse + validate
+provider-osm            Overpass transport + parse + validate
+terrain/source.ts       DEM tile transport + decode
         |
         v  normalised world model (packages/data-model)
-terrain / vegetation / geometry    pure spatial primitives
+geometry / terrain      pure spatial primitives, ENU frames, DEM sampling
         |
         v
-shadow-cpu (authoritative) ---- parity ----> shadow-gpu (optional)
+shadow-cpu              authoritative engine: visibility, shadows, exposure
         |
         v
-analysis                           temporal queries, exposure
+analysis                loadScene / analyzePoint seam, provenance rollup
         |
         v
-map-maplibre -> apps/web           rendering, interaction, provenance UX
+apps/web                MapLibre rendering, interaction, provenance UX
 ```
 
-Dependencies point downward only. Nothing below `map-maplibre` may import React,
-DOM, or MapLibre. This is the single most important invariant in the repo.
+Dependencies point downward only. No package may import React, DOM, or MapLibre —
+only `apps/web` may. This is the single most important invariant in the repo.
+
+There is no `map-maplibre` package and no `shadow-gpu`. Neither earned its keep at
+Milestone 1: MapLibre code lives in `apps/web`, and there is no GPU path at all, so
+`backend` is always `"cpu"`. A package appears when it has content.
 
 ## Boundaries and why they exist
 
@@ -36,8 +41,7 @@ DOM, or MapLibre. This is the single most important invariant in the repo.
 | `terrain` | DEM math must affect analysis even when terrain is not rendered |
 | `provider-osm` | Transport (network, retries) is separated from parsing (pure, testable) |
 | `shadow-cpu` | Reference implementation; defines correct answers |
-| `analysis` | Time-domain aggregation, independent of the instantaneous engine's internals |
-| `map-maplibre` | Keeps MapLibre-specific code out of both science and React |
+| `analysis` | Composes the two providers and the engine; the only place orchestration, provenance rollup and the solar-day window live, so React does none of it |
 
 ## Coordinate frames
 - Geographic boundary: WGS84 lon/lat degrees + ellipsoidal/orthometric height (metres).

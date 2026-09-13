@@ -1,4 +1,4 @@
-import { err, ok, type Result } from "@opensun/data-model";
+import { err, ok, type Failure, type Result } from "@opensun/data-model";
 import { enuToLonLat } from "@opensun/geometry";
 import { type ElevationGrid, sampleElevation } from "./grid.js";
 
@@ -69,6 +69,13 @@ export type TerrainHorizon = {
   readonly sampleCount: number;
   readonly applyCurvature: boolean;
   readonly refractionCoefficient: number;
+  /**
+   * Present when the march stopped short of `maxDistanceMetres` because it
+   * walked off DEM coverage (a hole or the edge of the loaded grid), rather
+   * than a malformed grid. The horizon above is computed only from what WAS
+   * marched — beyond this point the terrain is unknown, not clear.
+   */
+  readonly truncation?: Failure;
 };
 
 /**
@@ -76,8 +83,13 @@ export type TerrainHorizon = {
  * terrain horizon there.
  *
  * Deterministic: samples run at d = step, 2*step, ... <= maxDistance, in that
- * order, with no clock and no randomness. Any sample falling in a DEM hole fails
- * the whole march — a horizon computed over an unknown gap is not a horizon.
+ * order, with no clock and no randomness. A sample falling off DEM coverage (a
+ * hole, or past the edge of the loaded grid) is not a malformed march: it is a
+ * known limit of the data, so the march STOPS there and returns the horizon
+ * computed from what WAS marched, with `truncation` reporting the distance
+ * actually marched vs `maxDistanceMetres` requested. Terrain beyond that point
+ * is unknown — never treated as "no obstruction". A genuinely malformed grid
+ * (mismatched tile size) still fails the whole march with `err`.
  *
  * Near field: the first sample is at d = stepMetres, so terrain closer than one
  * step is invisible — a 100 m wall 15 m away is not seen at the default 30 m
@@ -128,7 +140,31 @@ export function marchTerrainHorizon(
     const d = i * stepMetres;
     const p = enuToLonLat(origin, { e: sinAz * d, n: cosAz * d });
     const h = sampleElevation(grid, p.lon, p.lat);
-    if (!h.ok) return h;
+    if (!h.ok) {
+      // Off DEM coverage is a data limitation, not malformed input: stop the
+      // march here and report honestly what was and wasn't seen. A genuinely
+      // malformed tile (kind !== "data-limitation") still fails the march.
+      if (h.failure.kind !== "data-limitation") return h;
+      const marchedMetres = (i - 1) * stepMetres;
+      return ok({
+        horizonAltitudeRad,
+        horizonDistanceMetres,
+        observerElevationMetres: eye,
+        stepMetres,
+        maxDistanceMetres,
+        sampleCount,
+        applyCurvature,
+        refractionCoefficient,
+        truncation: {
+          kind: "data-limitation",
+          detail:
+            `terrain horizon march truncated at ${marchedMetres} m of ${maxDistanceMetres} m ` +
+            `requested (${h.failure.detail})`,
+          marchedMetres,
+          maxDistanceMetres,
+        },
+      });
+    }
     sampleCount++;
     const drop = applyCurvature ? curvatureDrop(d, refractionCoefficient) : 0;
     const alt = Math.atan2(h.value - drop - eye, d);
