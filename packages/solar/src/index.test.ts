@@ -74,10 +74,32 @@ describe("getSunPosition — conventions and vector consistency", () => {
     }
   });
 
-  it("rejects out-of-range inputs instead of returning nonsense", () => {
+  it("rejects out-of-range latitude and non-finite inputs instead of returning nonsense", () => {
     expect(() => getSunPosition({ latitude: 91, longitude: 0, timestamp: 0 })).toThrow(RangeError);
+    expect(() => getSunPosition({ latitude: -90.0001, longitude: 0, timestamp: 0 })).toThrow(RangeError);
     expect(() => getSunPosition({ latitude: NaN, longitude: 0, timestamp: 0 })).toThrow(RangeError);
+    expect(() => getSunPosition({ latitude: 0, longitude: Infinity, timestamp: 0 })).toThrow(RangeError);
+    expect(() => getSunPosition({ latitude: 0, longitude: NaN, timestamp: 0 })).toThrow(RangeError);
     expect(() => getSunPosition({ latitude: 0, longitude: 0, timestamp: NaN })).toThrow(RangeError);
+    // the latitude poles are valid
+    expect(() => getSunPosition({ latitude: 90, longitude: 0, timestamp: 0 })).not.toThrow();
+    expect(() => getSunPosition({ latitude: -90, longitude: 0, timestamp: 0 })).not.toThrow();
+  });
+
+  it("accepts any finite longitude and wraps it modulo 360°", () => {
+    const t = Date.UTC(2024, 5, 21, 9, 17, 0);
+    const base = getSunPosition({ latitude: 47.999, longitude: 7.8421, timestamp: t });
+    for (const lon of [7.8421 - 360, 7.8421 + 360, 7.8421 + 720]) {
+      const p = getSunPosition({ latitude: 47.999, longitude: lon, timestamp: t });
+      expect(p.azimuth).toBeCloseTo(base.azimuth, 12);
+      expect(p.altitude).toBeCloseTo(base.altitude, 12);
+      expect(p.directionECEF.x).toBeCloseTo(base.directionECEF.x, 12);
+    }
+    // -181° and +179° are the same meridian
+    const west = getSunPosition({ latitude: 10, longitude: -181, timestamp: t });
+    const east = getSunPosition({ latitude: 10, longitude: 179, timestamp: t });
+    expect(west.azimuth).toBeCloseTo(east.azimuth, 12);
+    expect(west.altitude).toBeCloseTo(east.altitude, 12);
   });
 });
 
@@ -125,10 +147,28 @@ describe("NREL SPA published example (Reda & Andreas, NREL/TP-560-34302, Appendi
 });
 
 describe("deltaT", () => {
-  it("matches published ΔT values to a few seconds", () => {
-    expect(deltaT(2003, 10)).toBeGreaterThan(60);
-    expect(deltaT(2003, 10)).toBeLessThan(70);
-    expect(deltaT(2024, 1)).toBeGreaterThan(65);
-    expect(deltaT(2024, 1)).toBeLessThan(80);
+  // Tight enough to fail if a polynomial coefficient or branch boundary is wrong:
+  // the values below are the Espenak & Meeus expressions evaluated at these instants
+  // (https://eclipse.gsfc.nasa.gov/SEcat5/deltatpoly.html), not observations.
+  it("reproduces the Espenak & Meeus polynomials to within 0.01 s", () => {
+    expect(deltaT(2003, 10)).toBeCloseTo(64.508, 2);   // 1986-2005 branch
+    expect(deltaT(2024, 1)).toBeCloseTo(73.896, 2);    // 2005-2050 branch
+    expect(deltaT(2050, 1)).toBeCloseTo(93.085, 2);    // 2050-2150 branch
+    expect(deltaT(2000, 1)).toBeCloseTo(63.874, 2);
+  });
+
+  it("stays within 5 s of the observed IERS ΔT for 2024 (≈69.2 s)", () => {
+    // The polynomial extrapolates past ~2015; this bounds the drift we tolerate.
+    // 5 s of ΔT error displaces the sun by ≈2e-4°, inside the 0.01° accuracy target.
+    expect(Math.abs(deltaT(2024, 1) - 69.2)).toBeLessThan(5);
+  });
+
+  it("joins its branch boundaries to better than 0.25 s", () => {
+    // The published expressions are piecewise fits, not a continuous function: the
+    // measured jumps are 0.048 s (1986), 0.024 s (2005), 0.120 s (2050), 0.199 s (2150).
+    // A mis-copied branch shows up as a jump far larger than that. 0.25 s of ΔT is ~1e-5°.
+    for (const year of [1986, 2005, 2050, 2150]) {
+      expect(Math.abs(deltaT(year, 1) - deltaT(year - 1, 12))).toBeLessThan(0.25);
+    }
   });
 });

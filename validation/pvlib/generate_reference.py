@@ -3,8 +3,10 @@
 
 Reference implementation: pvlib-python (BSD-3-Clause), `pvlib.solarposition.spa_python`,
 which is an independent implementation of the same published NREL SPA
-(Reda & Andreas, NREL/TP-560-34302). pvlib is used here for reference DATA only;
-no pvlib code is copied into this repository.
+(Reda & Andreas, NREL/TP-560-34302). pvlib is used here for reference DATA only:
+no pvlib algorithm code is copied into this repository. The SPA coefficient tables in
+packages/solar/src/spa-tables.ts ARE extracted mechanically from pvlib by
+dump_tables.py - see THIRD_PARTY_NOTICES.md and docs/SCIENTIFIC_VALIDATION.md.
 
     python3 -m venv venv && ./venv/bin/pip install pvlib
     ./venv/bin/python validation/pvlib/generate_reference.py

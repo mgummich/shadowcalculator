@@ -11,6 +11,7 @@
  *
  * Conventions (see AGENTS.md — radians internally, degrees only at this edge):
  *  - `latitude`/`longitude` are WGS84 DEGREES (the only degree-valued inputs).
+ *    Latitude must lie in [-90, 90]; any finite longitude is accepted and wrapped.
  *  - `timestamp` is UTC epoch milliseconds.
  *  - `azimuth` is RADIANS, 0 = geographic North, increasing clockwise
  *    (East = π/2, South = π, West = 3π/2), range [0, 2π).
@@ -69,8 +70,13 @@ function wrap360(d: number): number {
 /**
  * ΔT = TT − UT1 in seconds, Espenak & Meeus polynomial expressions as published by
  * NASA GSFC (https://eclipse.gsfc.nasa.gov/SEcat5/deltatpoly.html). Valid here for
- * years ≥ 1900; earlier years fall back to the long-term parabola. Over 2000-2050 the
- * expressions are accurate to a few seconds, which moves the sun by < 0.0002°.
+ * years ≥ 1900; earlier years fall back to the long-term parabola.
+ *
+ * The polynomial is an extrapolation past ~2015 and drifts from observed IERS values:
+ * it gives 73.90 s for 2024.04 where the observed ΔT is ≈ 69.2 s. ΔT enters only the
+ * ephemeris time used for the Earth's orbital position (not sidereal time), so 5 s of
+ * ΔT error moves the sun by ≈ 2e-4°, well inside the 0.01° accuracy target. Measured:
+ * substituting a constant 69 s changes no reference case by more than 5e-4°.
  */
 export function deltaT(year: number, month: number): number {
   const y = year + (month - 0.5) / 12;
@@ -214,7 +220,10 @@ export function getSunPosition({ latitude, longitude, timestamp }: SunPositionIn
   if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
     throw new RangeError(`latitude must be a finite value in [-90, 90] degrees, got ${latitude}`);
   }
-  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 360) {
+  // Any finite longitude is accepted: the hour-angle computation wraps modulo 360°, so
+  // -181°, 179° and 539° are the same meridian and give identical results. Latitude has
+  // no such symmetry, so it is range-checked.
+  if (!Number.isFinite(longitude)) {
     throw new RangeError(`longitude must be a finite value in degrees, got ${longitude}`);
   }
   if (!Number.isFinite(timestamp)) {
