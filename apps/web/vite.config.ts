@@ -16,6 +16,8 @@ const LICENSE_PATH = path.join(
 const LICENSE_URL = "/licenses/maplibre-gl-LICENSE.txt";
 
 export default defineConfig({
+  // Relative base so the bundle works from a GitHub Pages project subpath as well as /.
+  base: "./",
   plugins: [
     react(),
     {

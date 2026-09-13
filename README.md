@@ -4,6 +4,8 @@ Open-source solar and shadow analysis in the browser. Navigate anywhere, load re
 terrain and buildings, pick a date and time, and ask: is this spot sunny now, when
 does the sun arrive, how many direct-sun hours does it get today?
 
+Live demo: https://mgummich.github.io/shadowcalculator/
+
 Apache-2.0. CPU reference engine is authoritative; every answer is reproducible in
 tests and carries its data provenance.
 
