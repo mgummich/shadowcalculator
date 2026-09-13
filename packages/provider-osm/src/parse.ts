@@ -432,13 +432,21 @@ function parseRelation(
 
   const outerLines: Position[][] = [];
   const innerLines: Position[][] = [];
-  // A way listed twice in the same role would produce two coincident rings, i.e.
-  // doubled geometry for the shadow engine. Take each (role, way) once.
-  const seen = new Set<string>();
+  // A way listed twice would produce two coincident rings, i.e. doubled geometry
+  // for the shadow engine. Take each member once; the same way under two roles
+  // is invalid OSM (an outer plus an identical hole = a silent zero-area
+  // building), so it fails the feature instead of being deduped away.
+  const seen = new Map<string, string>();
   for (const member of relation.members) {
-    const key = `${member.role === "inner" ? "inner" : "outer"}/${member.type}/${member.ref}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const key = `${member.type}/${member.ref}`;
+    const role = member.role === "inner" ? "inner" : "outer";
+    const previous = seen.get(key);
+    if (previous !== undefined) {
+      if (previous === role) continue;
+      out.failures.push(malformed(`member ${key} is listed as both outer and inner`, id));
+      return;
+    }
+    seen.set(key, role);
     if (member.type !== "way") {
       out.failures.push(
         malformed(`member ${member.type}/${member.ref} is not a way; nested relations unsupported`, id),

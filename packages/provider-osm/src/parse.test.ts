@@ -236,6 +236,24 @@ describe("geometry", () => {
     expect(fp?.coordinates).toHaveLength(1);
   });
 
+  it("fails a relation listing one way as both outer and inner", () => {
+    const elements = [
+      ...squareNodes,
+      way(101, [1, 2, 3, 4, 1]),
+      relation(
+        20,
+        [
+          { type: "way", ref: 101, role: "outer" },
+          { type: "way", ref: 101, role: "inner" },
+        ],
+        { type: "multipolygon", building: "yes" },
+      ),
+    ];
+    const r = parseOverpassJson({ elements });
+    expect(r.ok && r.value.buildings).toHaveLength(0);
+    expect(r.ok && r.value.failures[0]?.detail).toContain("both outer and inner");
+  });
+
   it("does not emit member ways twice", () => {
     const elements = [
       ...squareNodes,
