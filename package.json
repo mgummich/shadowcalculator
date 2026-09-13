@@ -4,12 +4,17 @@
   "version": "0.0.0",
   "license": "Apache-2.0",
   "type": "module",
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "typecheck": "tsc -b",
     "test": "vitest run",
     "dev": "npm run dev -w @opensun/web",
-    "build": "npm run build -w @opensun/web"
+    "build": "npm run build -w @opensun/web",
+    "test:e2e": "playwright test",
+    "typecheck:e2e": "tsc -p e2e"
   },
   "devDependencies": {
     "typescript": "^5.9.2",

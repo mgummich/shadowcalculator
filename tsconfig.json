@@ -1,13 +1,17 @@
 {
   "files": [],
   "references": [
-    { "path": "packages/data-model" },
-    { "path": "packages/solar" },
-    { "path": "packages/geometry" },
-    { "path": "packages/terrain" },
-    { "path": "packages/provider-osm" },
-    { "path": "packages/shadow-cpu" },
-    { "path": "packages/analysis" },
-    { "path": "packages/map-maplibre" }
+    {
+      "path": "packages/data-model"
+    },
+    {
+      "path": "packages/solar"
+    },
+    {
+      "path": "packages/geometry"
+    },
+    {
+      "path": "apps/web"
+    }
   ]
 }

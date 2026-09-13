@@ -58,12 +58,14 @@ Do not create a package without a real boundary. Empty/symmetric packages are a 
 ## Licensing
 - Original code Apache-2.0. Track every dependency and every ported source in
   `THIRD_PARTY_NOTICES.md` / `docs/LICENSING.md`.
-- SunLife (MIT): may port/adapt with attribution.
-- pvlib (BSD): validation/reference data allowed.
+- SunLife (MIT): UNVERIFIED upstream — no repository or LICENSE file located.
+  Treat as no-port until someone records a URL. See docs/LICENSING.md.
+- pvlib-python (BSD-3-Clause): validation/reference data allowed, with notice
+  retention. Anything derived from pvlib source must carry the BSD-3-Clause notice.
 - perliedman/shadow-mapper (ISC): comparison/reference allowed.
-- SOLWEIG (GPL): study and external interop only. Never copy GPL code into core.
-- ShadeMap / mapbox-gl-shadow-simulator (unlicensed): behaviour/architecture
-  reference only, no code.
+- SOLWEIG (GPL-3.0): study and external interop only. Never copy GPL code into core.
+- ShadeMap / mapbox-gl-shadow-simulator (UNLICENSED, all rights reserved — not
+  the Unlicense): behaviour/architecture reference only, no code.
 - Shadowmap: product/UX reference only.
 - Data licences (ODbL for OSM, DEM terms) are tracked separately from software.
 
