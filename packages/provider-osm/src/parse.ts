@@ -83,11 +83,19 @@ const BUILDING_TYPE_HEIGHT_M: Readonly<Record<string, number>> = {
 };
 
 /**
- * Vegetation defaults. Heights are assumptions for mid-latitude urban greenery;
- * transmission.direct values follow the urban-climate convention of a near-opaque
- * leaf-on canopy (Konarska et al. 2014 measured 0.02-0.05 transmissivity for
- * common urban species in summer; SOLWEIG uses ~0.03). They are assumptions here,
- * not per-object data: nothing in OSM states canopy transmissivity.
+ * Vegetation defaults. Heights are assumptions for mid-latitude urban greenery.
+ *
+ * Tree / tree_row / wood transmission.direct follows the urban-climate
+ * convention of a near-opaque leaf-on tree canopy: Konarska et al. (2014)
+ * measured 0.02-0.05 transmissivity for common urban species in summer, and
+ * SOLWEIG uses ~0.03. That citation covers urban trees only.
+ *
+ * hedge transmission is an UNCITED assumption: a clipped hedge is denser than
+ * a tree canopy but shallower in the beam direction, and no measurement is
+ * cited for it. Treat 0.1 as a placeholder to be replaced by a real source.
+ *
+ * Nothing in OSM states canopy transmissivity, so every value here is an
+ * assumption, not per-object data.
  */
 const VEG_DEFAULTS = {
   tree: { height: 10, transmission: 0.05 },
@@ -96,9 +104,9 @@ const VEG_DEFAULTS = {
   wood: { height: 15, transmission: 0.05 },
 } as const;
 
-/** Needleleaved canopies are denser year-round. Assumption. */
+/** Needleleaved canopies are denser year-round; 0.03 is the SOLWEIG-range value. */
 const NEEDLELEAVED_TRANSMISSION = 0.03;
-/** Crown radius when `diameter_crown` is absent. Assumption; see docs in README of this file. */
+/** Crown radius when `diameter_crown` is absent. Assumption: a mid-size street tree. */
 const DEFAULT_CROWN_RADIUS_M = 3.0;
 /** Vertices used to approximate a circular crown. */
 const CROWN_SEGMENTS = 12;
@@ -130,10 +138,20 @@ function tagLength(tags: Tags, key: string): TagLength {
   return { state: "ok", metres };
 }
 
-function tagLevels(tags: Tags, key: string): TagLength {
+/**
+ * Storey count. Only a plain decimal is accepted: bare Number() would read
+ * "0x10" as 16 and "1e3" as 1000, i.e. invented storey counts wearing the
+ * "levels" quality label. Negative counts are legal only for basement levels.
+ */
+const DECIMAL = /^\d+(?:\.\d+)?$/;
+const SIGNED_DECIMAL = /^-?\d+(?:\.\d+)?$/;
+
+function tagLevels(tags: Tags, key: string, allowNegative = false): TagLength {
   const raw = tags[key];
   if (raw === undefined || raw.trim() === "") return { state: "absent" };
-  const n = Number(raw.replace(",", "."));
+  const text = raw.trim();
+  if (!(allowNegative ? SIGNED_DECIMAL : DECIMAL).test(text)) return { state: "bad", raw };
+  const n = Number(text);
   if (!Number.isFinite(n)) return { state: "bad", raw };
   return { state: "ok", metres: n };
 }
@@ -156,7 +174,7 @@ interface ResolvedHeight {
  * upgrading to it would present inferred data as surveyed.
  * A tag that is present but unparseable is an error, not a reason to fall through.
  */
-export function resolveBuildingHeight(
+function resolveBuildingHeight(
   tags: Tags,
   options: OsmParseOptions = {},
 ): { ok: true; value: ResolvedHeight } | { ok: false; reason: string } {
@@ -169,7 +187,7 @@ export function resolveBuildingHeight(
   if (minHeight.state === "bad") return bad(`min_height="${minHeight.raw}" is not a length`);
   if (minHeight.state === "ok") baseHeight = minHeight.metres;
   else {
-    const minLevel = tagLevels(tags, "building:min_level");
+    const minLevel = tagLevels(tags, "building:min_level", true);
     if (minLevel.state === "bad") return bad(`building:min_level="${minLevel.raw}" is not a number`);
     if (minLevel.state === "ok") baseHeight = minLevel.metres * floor;
   }
@@ -414,7 +432,13 @@ function parseRelation(
 
   const outerLines: Position[][] = [];
   const innerLines: Position[][] = [];
+  // A way listed twice in the same role would produce two coincident rings, i.e.
+  // doubled geometry for the shadow engine. Take each (role, way) once.
+  const seen = new Set<string>();
   for (const member of relation.members) {
+    const key = `${member.role === "inner" ? "inner" : "outer"}/${member.type}/${member.ref}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     if (member.type !== "way") {
       out.failures.push(
         malformed(`member ${member.type}/${member.ref} is not a way; nested relations unsupported`, id),

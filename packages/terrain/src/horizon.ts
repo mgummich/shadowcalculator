@@ -17,8 +17,8 @@ export const DEFAULT_REFRACTION_COEFFICIENT = 0.13;
  * How far a point at horizontal distance `d` falls below the observer's tangent
  * plane: (1 - k) * d^2 / (2R). Not decorative — measured with k = 0.13:
  *
- *   1 km   0.068 m   (0.078 m with k = 0)
- *   10 km  6.83 m    (7.85 m)
+ *   1 km   0.068 m   (0.0785 m with k = 0)
+ *   10 km  6.83 m    (7.848 m)
  *   50 km  170.7 m   (196.2 m)
  *
  * At 10 km that is ~0.04 deg of apparent altitude and at 50 km ~0.20 deg — the
@@ -79,6 +79,14 @@ export type TerrainHorizon = {
  * order, with no clock and no randomness. Any sample falling in a DEM hole fails
  * the whole march — a horizon computed over an unknown gap is not a horizon.
  *
+ * Near field: the first sample is at d = stepMetres, so terrain closer than one
+ * step is invisible — a 100 m wall 15 m away is not seen at the default 30 m
+ * step. This is not clamped, because a DEM has nothing to say at that range
+ * either (global DEM postings are 10-30 m, and the grid here is bilinear over
+ * those postings); near obstacles belong in the building/vegetation path, not
+ * the terrain horizon. If the terrain itself matters within a few tens of
+ * metres, pass a smaller stepMetres and a DEM fine enough to carry it.
+ *
  * Defaults: step 30 m, max distance 20 km. 30 m is the native posting of the
  * usual global DEMs (SRTM/Copernicus, and Terrarium at z=12-13 near 45 deg), so
  * a finer step only re-interpolates the same data. 20 km is where the march
@@ -114,7 +122,10 @@ export function marchTerrainHorizon(
   let horizonAltitudeRad = -Math.PI / 2;
   let horizonDistanceMetres = 0;
   let sampleCount = 0;
-  for (let d = stepMetres; d <= maxDistanceMetres; d += stepMetres) {
+  // Integer index, not an accumulator: d must land exactly on step, 2*step, ...
+  // so the sample set is reproducible and the last sample is never lost to drift.
+  for (let i = 1; i * stepMetres <= maxDistanceMetres; i++) {
+    const d = i * stepMetres;
     const p = enuToLonLat(origin, { e: sinAz * d, n: cosAz * d });
     const h = sampleElevation(grid, p.lon, p.lat);
     if (!h.ok) return h;

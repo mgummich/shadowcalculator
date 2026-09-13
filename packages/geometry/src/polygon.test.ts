@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  aabbOfRing,
   locatePointInRing,
   pointInPolygon,
   pointOnSegment,
-  ringOrientation,
   signedArea,
 } from "./polygon.js";
 import type { PolygonWithHoles, Ring } from "./types.js";
@@ -45,21 +43,6 @@ describe("signedArea", () => {
         { e: 3, n: 3 },
       ]),
     ).toBe(0);
-  });
-});
-
-describe("ringOrientation", () => {
-  it("classifies winding and degeneracy", () => {
-    expect(ringOrientation(SQUARE_CCW)).toBe("ccw");
-    expect(ringOrientation(SQUARE_CW)).toBe("cw");
-    expect(
-      ringOrientation([
-        { e: 0, n: 0 },
-        { e: 1, n: 0 },
-        { e: 2, n: 0 },
-      ]),
-    ).toBe("degenerate");
-    expect(ringOrientation([])).toBe("degenerate");
   });
 });
 
@@ -145,20 +128,5 @@ describe("pointInPolygon with a hole", () => {
   it("counts both outer and hole boundaries as inside", () => {
     expect(pointInPolygon(donut, { e: 0, n: 5 })).toBe(true);
     expect(pointInPolygon(donut, { e: 3, n: 5 })).toBe(true);
-  });
-});
-
-describe("aabbOfRing", () => {
-  it("bounds the ring", () => {
-    expect(aabbOfRing(SQUARE_CCW)).toEqual({
-      minE: 0,
-      minN: 0,
-      maxE: 10,
-      maxN: 10,
-    });
-  });
-
-  it("is undefined for an empty ring", () => {
-    expect(aabbOfRing([])).toBeUndefined();
   });
 });

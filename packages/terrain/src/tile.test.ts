@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   lonLatToTile,
   lonLatToTileFraction,
-  tileFractionToLonLat,
+  tileToLonLat,
   tilePixelToLonLat,
   tileResolutionMetres,
 } from "./tile.js";
@@ -67,7 +67,7 @@ describe("tile maths", () => {
       [151.2153, -33.8568],
     ] as const) {
       const f = lonLatToTileFraction(lon, lat, 14);
-      const back = tileFractionToLonLat(f);
+      const back = tileToLonLat(f);
       expect(back.lon).toBeCloseTo(lon, 10);
       expect(back.lat).toBeCloseTo(lat, 10);
     }
@@ -75,8 +75,8 @@ describe("tile maths", () => {
 
   it("places pixel centres inside their tile", () => {
     const tile = { z: 14, x: 8800, y: 5373 };
-    const nw = tileFractionToLonLat(tile);
-    const se = tileFractionToLonLat({ z: 14, x: 8801, y: 5374 });
+    const nw = tileToLonLat(tile);
+    const se = tileToLonLat({ z: 14, x: 8801, y: 5374 });
     const p = tilePixelToLonLat(tile, 0, 0, 256);
     expect(p.lon).toBeGreaterThan(nw.lon);
     expect(p.lat).toBeLessThan(nw.lat);

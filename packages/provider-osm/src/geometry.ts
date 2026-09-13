@@ -64,7 +64,14 @@ export function wayPositions(way: OsmWay, index: OsmIndex): Assembled<Position[]
 
 const same = (a: Position, b: Position): boolean => a[0] === b[0] && a[1] === b[1];
 
-/** Close an open line into a ring. Fails when it is too short to bound an area. */
+/**
+ * Close an open line into a ring. Fails when it is too short to bound an area.
+ * ponytail: ring self-intersection is not checked. A bowtie footprint is OSM's
+ * own geometry, not something we fabricated, so it is passed through as mapped
+ * and the limitation is documented rather than hidden; downstream area/winding
+ * questions belong to packages/geometry. Add a segment-crossing test here if an
+ * engine ever proves it needs simple rings.
+ */
 export function closeRing(line: readonly Position[], what: string): Assembled<Position[]> {
   const ring = [...line];
   const first = ring[0];

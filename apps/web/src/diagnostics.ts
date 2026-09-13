@@ -1,10 +1,18 @@
 /**
  * The single global the headless harness reads: `window.__opensun`.
  * Rule: a field that is not implemented yet is `null` and carries a reason in
- * `reasons`. Never put a fabricated number here.
+ * `reasons`. Never put a fabricated number, coordinate or empty string here.
  */
 
-export type SunPosition = { azimuthRad: number; altitudeRad: number };
+export type SunPosition = {
+  /** Radians, 0 = North, clockwise. Authoritative. */
+  azimuthRad: number;
+  /** Radians above the geometric horizon. Authoritative. */
+  altitudeRad: number;
+  /** Degrees, for display and for readable artifacts only. */
+  azimuthDeg: number;
+  altitudeDeg: number;
+};
 
 export type AppState = {
   /** UTC instant the app is rendering for. */
@@ -13,21 +21,35 @@ export type AppState = {
   zoom: number;
 };
 
-export type FpsSample = {
+export type FrameSample = {
   durationMs: number;
-  frames: number;
-  fps: number;
-  frameTimeMsMean: number;
-  frameTimeMsP95: number;
+  /** MapLibre `render` events during a real camera movement — the app's own throughput. */
+  renders: number;
+  renderFps: number;
+  renderFrameTimeMsMean: number;
+  renderFrameTimeMsP95: number;
+  /**
+   * Browser vsync cadence over the same window. This is NOT app throughput: a blank
+   * page reports ~60 here too. Kept only as the ceiling the render rate is judged against.
+   */
+  rafCadenceFps: number;
 };
 
 export type Diagnostics = {
   ready: boolean;
-  state: AppState;
-  map: { loaded: boolean; styleUrl: string; attribution: string | null };
+  state: AppState | null;
+  /** URL parameters rejected at the trust boundary. Non-empty means the app is showing an error. */
+  paramErrors: string[];
+  map: {
+    loaded: boolean;
+    styleUrl: string | null;
+    attribution: string | null;
+    /** Features MapLibre actually has on screen. 0 means nothing was drawn. */
+    renderedFeatureCount: number | null;
+  };
   errors: string[];
   unhandledRejections: string[];
-  fps: FpsSample | null;
+  frames: FrameSample | null;
   obstacleCount: number | null;
   terrainStatus: string | null;
   providerFailures: string[] | null;
@@ -47,28 +69,30 @@ window.addEventListener("unhandledrejection", (e) => {
   unhandledRejections.push(String(e.reason instanceof Error ? e.reason.stack ?? e.reason.message : e.reason));
 });
 
-/** Real rAF sampling. No synthetic numbers: if no frames are painted, fps is 0. */
-function measureFps(durationMs = 1000): Promise<FpsSample> {
+/**
+ * Interval statistics over a series of event timestamps. Only real gaps between two
+ * observed events are used — there is deliberately no synthetic "gap" from the call
+ * site to the first event, which is not a frame time.
+ */
+export function intervalStats(times: readonly number[]): { mean: number; p95: number } {
+  const gaps: number[] = [];
+  for (let i = 1; i < times.length; i++) gaps.push((times[i] ?? 0) - (times[i - 1] ?? 0));
+  if (gaps.length === 0) return { mean: 0, p95: 0 };
+  gaps.sort((a, b) => a - b);
+  const sum = gaps.reduce((a, b) => a + b, 0);
+  return { mean: sum / gaps.length, p95: gaps[Math.min(gaps.length - 1, Math.floor(gaps.length * 0.95))] ?? 0 };
+}
+
+/** Browser vsync cadence only. See FrameSample.rafCadenceFps for why it is not fps. */
+export function measureRafCadence(durationMs: number): Promise<number> {
   return new Promise((resolve) => {
-    const gaps: number[] = [];
-    let last = performance.now();
-    const start = last;
+    let ticks = 0;
+    let start: number | null = null;
     const tick = (now: number) => {
-      gaps.push(now - last);
-      last = now;
+      if (start === null) start = now;
+      ticks++;
       if (now - start < durationMs) requestAnimationFrame(tick);
-      else {
-        const elapsed = now - start;
-        const sorted = [...gaps].sort((a, b) => a - b);
-        const p95 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ?? 0;
-        resolve({
-          durationMs: elapsed,
-          frames: gaps.length,
-          fps: (gaps.length / elapsed) * 1000,
-          frameTimeMsMean: gaps.length ? elapsed / gaps.length : 0,
-          frameTimeMsP95: p95,
-        });
-      }
+      else resolve(now - start > 0 ? (ticks / (now - start)) * 1000 : 0);
     };
     requestAnimationFrame(tick);
   });
@@ -77,9 +101,12 @@ function measureFps(durationMs = 1000): Promise<FpsSample> {
 type Source = {
   ready: boolean;
   state: AppState;
+  paramErrors: string[];
   mapLoaded: boolean;
   styleUrl: string;
   attribution: () => string | null;
+  renderedFeatureCount: () => number | null;
+  sampleFrames: (durationMs: number) => Promise<FrameSample | null>;
   sun: SunPosition | null;
 };
 
@@ -98,8 +125,7 @@ const NOT_YET: Record<string, string> = {
 };
 
 export type OpenSunGlobal = {
-  collect: (fpsDurationMs?: number) => Promise<Diagnostics>;
-  measureFps: typeof measureFps;
+  collect: (frameSampleMs?: number) => Promise<Diagnostics>;
 };
 
 declare global {
@@ -109,27 +135,27 @@ declare global {
 }
 
 window.__opensun = {
-  measureFps,
-  async collect(fpsDurationMs = 1000) {
+  async collect(frameSampleMs = 1000) {
     const s = source;
-    const fps = fpsDurationMs > 0 ? await measureFps(fpsDurationMs) : null;
+    const frames = s !== null && frameSampleMs > 0 ? await s.sampleFrames(frameSampleMs) : null;
     const reasons = { ...NOT_YET };
     if (s === null) reasons["state"] = "app has not mounted";
-    if (s !== null && s.sun === null) {
-      reasons["sun"] = "sun position seam not connected yet (packages/solar, wave 1)";
+    if (frames === null) {
+      reasons["frames"] = s === null ? "app has not mounted" : "frame sampling skipped or map absent";
     }
-    if (fps === null) reasons["fps"] = "fps sampling disabled for this call";
     return {
       ready: s?.ready ?? false,
-      state: s?.state ?? { timestampUtc: "", center: { lat: 0, lon: 0 }, zoom: 0 },
+      state: s?.state ?? null,
+      paramErrors: s?.paramErrors ?? [],
       map: {
         loaded: s?.mapLoaded ?? false,
-        styleUrl: s?.styleUrl ?? "",
+        styleUrl: s?.styleUrl ?? null,
         attribution: s?.attribution() ?? null,
+        renderedFeatureCount: s?.renderedFeatureCount() ?? null,
       },
       errors: [...errors],
       unhandledRejections: [...unhandledRejections],
-      fps,
+      frames,
       obstacleCount: null,
       terrainStatus: null,
       providerFailures: null,

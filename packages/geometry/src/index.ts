@@ -1,6 +1,5 @@
-export { EPS_AREA, EPS_LENGTH, EPS_PARALLEL } from "./epsilon.js";
+export { EPS_DIR, EPS_LENGTH, EPS_SIN } from "./epsilon.js";
 export type {
-  Aabb,
   LonLatDeg,
   PolygonWithHoles,
   Prism,
@@ -11,11 +10,9 @@ export type {
 export { enuToLonLat, lonLatToEnu } from "./enu.js";
 export type { PointRingLocation } from "./polygon.js";
 export {
-  aabbOfRing,
   locatePointInRing,
   pointInPolygon,
   pointOnSegment,
-  ringOrientation,
   signedArea,
 } from "./polygon.js";
 export type { RayHit, RaySegmentHit } from "./ray.js";

@@ -1,5 +1,5 @@
-import { EPS_AREA, EPS_LENGTH } from "./epsilon.js";
-import type { Aabb, PolygonWithHoles, Ring, Vec2 } from "./types.js";
+import { EPS_LENGTH } from "./epsilon.js";
+import type { PolygonWithHoles, Ring, Vec2 } from "./types.js";
 
 /** Where a point lies relative to a closed ring. */
 export type PointRingLocation = "inside" | "outside" | "boundary";
@@ -7,7 +7,7 @@ export type PointRingLocation = "inside" | "outside" | "boundary";
 /**
  * Shoelace signed area, square metres. Positive = counter-clockwise in ENU
  * (east-right, north-up). Vertices are summed in index order, so the result is
- * reproducible bit-for-bit for a given ring.
+ * reproducible for a given ring.
  */
 export function signedArea(ring: Ring): number {
   let sum = 0;
@@ -17,13 +17,6 @@ export function signedArea(ring: Ring): number {
     sum += a.e * b.n - b.e * a.n;
   }
   return sum / 2;
-}
-
-/** Ring winding. Rings with |area| below EPS_AREA are "degenerate". */
-export function ringOrientation(ring: Ring): "ccw" | "cw" | "degenerate" {
-  const area = signedArea(ring);
-  if (Math.abs(area) < EPS_AREA) return "degenerate";
-  return area > 0 ? "ccw" : "cw";
 }
 
 /** True if `p` is within EPS_LENGTH of segment a-b (a degenerate segment is a point). */
@@ -77,22 +70,4 @@ export function pointInPolygon(poly: PolygonWithHoles, p: Vec2): boolean {
     if (loc === "inside") return false;
   }
   return true;
-}
-
-/** AABB of a ring, or undefined for an empty ring. */
-export function aabbOfRing(ring: Ring): Aabb | undefined {
-  const first = ring[0];
-  if (first === undefined) return undefined;
-  let minE = first.e;
-  let maxE = first.e;
-  let minN = first.n;
-  let maxN = first.n;
-  for (let i = 1; i < ring.length; i++) {
-    const v = ring[i]!;
-    if (v.e < minE) minE = v.e;
-    if (v.e > maxE) maxE = v.e;
-    if (v.n < minN) minN = v.n;
-    if (v.n > maxN) maxN = v.n;
-  }
-  return { minE, minN, maxE, maxN };
 }

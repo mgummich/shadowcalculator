@@ -12,6 +12,12 @@
     },
     {
       "path": "apps/web"
+    },
+    {
+      "path": "packages/provider-osm"
+    },
+    {
+      "path": "packages/terrain"
     }
   ]
 }

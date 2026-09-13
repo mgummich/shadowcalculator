@@ -39,7 +39,6 @@ describe("parseLengthMetres", () => {
     expect(parseLengthMetres("12 m")).toBe(12);
     expect(parseLengthMetres("12m")).toBe(12);
     expect(parseLengthMetres("12 metres")).toBe(12);
-    expect(parseLengthMetres("12,5")).toBe(12.5);
   });
 
   it("reads feet and feet+inches", () => {
@@ -51,6 +50,12 @@ describe("parseLengthMetres", () => {
   it("rejects nonsense instead of guessing", () => {
     for (const s of ["", "high", "about 12", "12-15", "12 storeys", "~12", "12 m or so"])
       expect(parseLengthMetres(s)).toBeUndefined();
+  });
+
+  it("does not read a comma as a decimal separator", () => {
+    // "1,234" as 1.234 m would be a 1000x error labelled "explicit".
+    expect(parseLengthMetres("1,234")).toBeUndefined();
+    expect(parseLengthMetres("12,5")).toBeUndefined();
   });
 });
 
@@ -73,6 +78,29 @@ describe("building height resolution", () => {
     expect(b?.heightQuality).toBe("levels");
     const custom = parseBuilding({ building: "yes", "building:levels": "3" }, { floorHeightMetres: 4 });
     expect(custom.buildings[0]?.roofHeight).toBe(12);
+  });
+
+  it("prefers building:levels over the building-type table", () => {
+    const b = parseBuilding({ building: "house", "building:levels": "4" }).buildings[0];
+    expect(b?.roofHeight).toBe(12); // not 6 m from the "house" row
+    expect(b?.heightQuality).toBe("levels");
+  });
+
+  it("rejects a levels value that is not a plain decimal", () => {
+    for (const raw of ["0x10", "1e3", "3+", "many", "3 levels"]) {
+      const r = parseBuilding({ building: "yes", "building:levels": raw });
+      expect(r.buildings).toHaveLength(0);
+      expect(r.failures[0]?.detail).toContain(raw);
+    }
+    // basements are the one place a negative count is meaningful
+    const basement = parseBuilding({
+      building: "yes",
+      height: "9",
+      "building:min_level": "-1",
+    }).buildings[0];
+    expect(basement?.baseHeight).toBe(-3);
+    expect(parseBuilding({ building: "yes", "building:min_level": "0x2" }).failures).toHaveLength(1);
+    expect(parseBuilding({ building: "yes", "building:levels": "-2" }).failures).toHaveLength(1);
   });
 
   it("building type -> inferred", () => {
@@ -160,6 +188,54 @@ describe("geometry", () => {
     expect(r.value.buildings[0]?.roofHeight).toBe(15);
   });
 
+  it("reverses a member way that runs against the ring direction", () => {
+    const elements = [
+      node(1, 0, 0),
+      node(2, 0.01, 0),
+      node(3, 0.01, 0.01),
+      node(4, 0, 0.01),
+      way(11, [1, 2, 3]),
+      way(12, [1, 4, 3]), // reversed relative to the ring
+      relation(
+        20,
+        [
+          { type: "way", ref: 11, role: "outer" },
+          { type: "way", ref: 12, role: "outer" },
+        ],
+        { type: "multipolygon", building: "yes" },
+      ),
+    ];
+    const r = parseOverpassJson({ elements });
+    expect(r.ok && r.value.failures).toEqual([]);
+    expect(r.ok && r.value.buildings[0]?.footprint.coordinates[0]).toEqual([
+      [0, 0],
+      [0.01, 0],
+      [0.01, 0.01],
+      [0, 0.01],
+      [0, 0],
+    ]);
+  });
+
+  it("takes a duplicated member way once instead of doubling the geometry", () => {
+    const elements = [
+      ...squareNodes,
+      way(10, [1, 2, 3, 4, 1]),
+      relation(
+        20,
+        [
+          { type: "way", ref: 10, role: "outer" },
+          { type: "way", ref: 10, role: "outer" },
+        ],
+        { type: "multipolygon", building: "yes" },
+      ),
+    ];
+    const r = parseOverpassJson({ elements });
+    expect(r.ok && r.value.failures).toEqual([]);
+    const fp = r.ok ? r.value.buildings[0]?.footprint : undefined;
+    expect(fp?.type).toBe("Polygon");
+    expect(fp?.coordinates).toHaveLength(1);
+  });
+
   it("does not emit member ways twice", () => {
     const elements = [
       ...squareNodes,
@@ -237,7 +313,7 @@ describe("geometry", () => {
 
   it("reports unusable elements individually", () => {
     const r = parseOverpassJson({ elements: [{ type: "way", id: 1 }] });
-    expect(r.ok && r.value.failures[0]?.source).toBe("elements[0]");
+    expect(r.ok && r.value.failures[0]).toMatchObject({ source: "elements[0]" });
   });
 });
 
@@ -261,7 +337,7 @@ describe("vegetation", () => {
     const narrow = parseOverpassJson({ elements: [node(1, 0, 0, { natural: "tree" })] });
     if (!wide.ok || !narrow.ok) throw new Error("parse failed");
     const spread = (v: typeof wide.value.vegetation) =>
-      Math.abs((v[0]?.geometry.coordinates as number[][])[0]?.[0] ?? 0);
+      Math.abs((v[0]?.geometry.coordinates as number[][][])[0]?.[0]?.[0] ?? 0);
     expect(spread(wide.value.vegetation)).toBeGreaterThan(spread(narrow.value.vegetation));
 
     const bad = parseOverpassJson({

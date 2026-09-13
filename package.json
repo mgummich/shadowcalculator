@@ -9,12 +9,11 @@
     "packages/*"
   ],
   "scripts": {
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b && tsc -p e2e",
     "test": "vitest run",
     "dev": "npm run dev -w @opensun/web",
     "build": "npm run build -w @opensun/web",
-    "test:e2e": "playwright test",
-    "typecheck:e2e": "tsc -p e2e"
+    "test:e2e": "playwright test"
   },
   "devDependencies": {
     "typescript": "^5.9.2",

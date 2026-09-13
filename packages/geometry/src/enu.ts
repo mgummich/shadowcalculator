@@ -14,13 +14,14 @@ import type { LonLatDeg, Vec2 } from "./types.js";
  * and curvature pulls the ellipsoid below it as d^2 / (2R). The resulting
  * horizontal round-trip error grows as ~d^3 / (2R^2). Measured (see enu.test.ts):
  *
- * Measured max round-trip error over 16 compass directions at four origins
- * (Berlin 52.5N, equator, Santiago 33S, Svalbard 78N) — see enu.test.ts:
+ * Measured worst-case round-trip error over 16 compass directions at each of the
+ * four origins the test exercises (Berlin 52.5N, equator, Santiago 33.5S,
+ * Svalbard 78.2N) — see the round-trip suite in enu.test.ts:
  *
- *   distance from origin    round-trip horizontal error
- *   100 m                   1.4e-8 m
- *   1 km                    1.3e-5 m
- *   10 km                   1.3e-2 m
+ *   distance   worst error   worst origin
+ *   100 m      1.28e-8 m     Svalbard
+ *   1 km       1.25e-5 m     equator
+ *   10 km      1.25e-2 m     equator
  *
  * i.e. sub-millimetre out to ~4 km and ~1 cm at 10 km, matching d^3 / (2R^2).
  *

@@ -22,14 +22,6 @@ export type PolygonWithHoles = {
   readonly holes: readonly Ring[];
 };
 
-/** Axis-aligned bounding box in ENU, metres. */
-export type Aabb = {
-  readonly minE: number;
-  readonly minN: number;
-  readonly maxE: number;
-  readonly maxN: number;
-};
-
 /**
  * Vertical prism: a footprint extruded between two absolute ENU heights.
  * `baseHeight` and `roofHeight` are u-coordinates in metres, baseHeight < roofHeight.

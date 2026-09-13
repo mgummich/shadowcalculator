@@ -6,34 +6,38 @@
 | --- | --- |
 | Install | `npm install` (once: `npx playwright install chromium`) |
 | Dev server | `npm run dev` → http://127.0.0.1:5173 |
-| Typecheck | `npm run typecheck` (app only: `npx tsc -b apps/web`, harness: `npx tsc -p e2e`) |
-| Unit tests | `npm test` (vitest, packages only) |
-| E2E / verification | `npx playwright test` |
+| Typecheck | `npm run typecheck` (covers packages, `apps/web` and `e2e/`) |
+| Unit tests | `npm test` |
+| E2E / verification | `npm run test:e2e` |
 
 `@playwright/test` is a devDependency of `apps/web`; npm workspaces hoists it, so
-`npx playwright test` works from the repo root where `playwright.config.ts` lives.
+`npm run test:e2e` works from the repo root where `playwright.config.ts` lives.
 
 The Playwright `webServer` builds the app and serves the production bundle on
-`http://127.0.0.1:4173`. Nothing to start by hand.
+`http://127.0.0.1:4173`. It does **not** reuse a server it did not start, so a
+stale `vite preview` can never be tested by accident. Set
+`OPENSUN_E2E_REUSE_SERVER=1` to opt into reuse while iterating locally.
 
 ## URL parameter contract
 
 The app reads its whole initial state from the query string, so any run is
 reproducible. All params are optional; unknown params are ignored.
 
-| Param | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `t` | ISO-8601 instant, e.g. `2026-06-21T10:00:00Z` | current wall clock | Frozen UTC instant the app renders for. Supply it for any reproducible run. |
-| `lat` | degrees, WGS84 | `48.1372` | Initial map centre latitude. |
-| `lon` | degrees, WGS84 | `11.5756` | Initial map centre longitude. |
-| `zoom` | number | `4` | Initial map zoom. |
-| `scene` | string | none | Reserved: named reference scene id. Parsed, not yet used — no scenes exist. |
+| Param | Type | Range | Default | Meaning |
+| --- | --- | --- | --- | --- |
+| `t` | ISO-8601 instant, e.g. `2026-06-21T10:00:00Z` | parseable | current wall clock | Frozen UTC instant the app renders for. Supply it for any reproducible run. |
+| `lat` | degrees, WGS84 | `[-90, 90]` | `48.1372` | Initial map centre latitude. |
+| `lon` | degrees, WGS84 | `[-180, 180]` | `11.5756` | Initial map centre longitude. |
+| `zoom` | number | `[0, 24]` | `4` | Initial map zoom. |
+| `scene` | string | — | none | Reserved: named reference scene id. Not read yet — no scenes exist. |
 
-Unparseable values fall back to the default rather than throwing.
+The query string is a trust boundary. An out-of-range or unparseable value is
+**rejected, never clamped**: the app falls back to the default, lists the
+rejection in a red block in the HUD, and reports it in `diagnostics.paramErrors`.
+`?lat=999` does not become 90.
 
 The time control is a native `<input type="datetime-local">` whose value is read
-and written as **UTC wall clock**, not machine-local time. This keeps the screenshot
-and the state identical regardless of the host timezone.
+and written as **UTC wall clock**, not machine-local time.
 
 ## Verification harness
 
@@ -44,38 +48,67 @@ artifacts/<scenario>/screenshot.png
 artifacts/<scenario>/diagnostics.json
 ```
 
-`artifacts/` is gitignored. Playwright's own trace/attachment output goes to
-`artifacts/.playwright/`.
+`artifacts/` is gitignored. Playwright's own output goes to `artifacts/.playwright/`.
 
-A run **fails** on any console error, uncaught page error, `window.onerror`
-event, or unhandled rejection — in any scenario.
+A run **fails** on any console error, uncaught page error, `window.onerror` event,
+or unhandled rejection — in any scenario. `boot` additionally fails if nothing was
+actually drawn (see `renderedFeatureCount`); `map.loaded` alone is not evidence of
+pixels, since a style with every layer stripped still loads cleanly.
+
+Screenshot determinism: Chromium is launched with `--lang=en-GB` and
+`timezoneId: "UTC"`. `locale` alone does *not* pin how Chromium renders
+`<input type="datetime-local">` — it follows the browser UI language, so the
+`--lang` flag is what makes the artifact host-independent.
+
+`frames` is the only non-byte-reproducible part of `diagnostics.json`; every other
+field is stable across runs on the same machine.
 
 ### diagnostics.json
 
-Read from the single global `window.__opensun.collect(fpsDurationMs)`.
+Read from the single global `window.__opensun.collect(frameSampleMs)`.
 
 Measured for real today:
 
-- `fps` — `{ frames, fps, frameTimeMsMean, frameTimeMsP95 }` from a
-  `requestAnimationFrame` sampling window (1000 ms by default). No frames painted
-  means `fps: 0`; the number is never synthesised.
+- `frames` — MapLibre `render` events counted over a real `easeTo` camera movement:
+  `{ renders, renderFps, renderFrameTimeMsMean, renderFrameTimeMsP95 }`. The camera is
+  restored afterwards. `rafCadenceFps` in the same object is the browser's vsync
+  cadence over that window and is **not** app throughput — a blank page reports ~60
+  there too; it is kept only as the ceiling the render rate is judged against.
+  Frame times are intervals between two observed renders; there is no synthetic
+  first gap from the call site to the first event.
+- `map.renderedFeatureCount` — `queryRenderedFeatures().length`, i.e. what MapLibre
+  actually has on screen. `0` means the map is blank.
 - `map.loaded`, `map.styleUrl`, `map.attribution` (text actually in the DOM).
-- `errors`, `unhandledRejections`, plus harness-side `consoleErrors` / `pageErrors`.
-- `state` — the frozen timestamp, centre and zoom actually in use.
+- `sun` — `{ azimuthRad, altitudeRad, azimuthDeg, altitudeDeg }` from `@opensun/solar`.
+  Radians are authoritative; degrees are the UI/artifact edge.
+- `state`, `paramErrors`, `errors`, `unhandledRejections`, plus harness-side
+  `consoleErrors` / `pageErrors`.
 
 Reported as `null` with a reason in `reasons` until the owning package lands:
-`obstacleCount`, `terrainStatus`, `providerFailures`, `backend`, `sun`,
-`queryTimingsMs`. **Never replace a `null` with a placeholder number.**
+`obstacleCount`, `terrainStatus`, `providerFailures`, `backend`, `queryTimingsMs`.
+**Never replace a `null` with a placeholder number.** `state` and `map.styleUrl` are
+`null` before the app mounts — not `0,0` and not `""`, which are real values.
 
 ### Science seam
 
-`computeSunPosition()` in `apps/web/src/app.tsx` is the single seam where
-`@opensun/solar` plugs in. It returns `null` today and the UI shows
-"not computed yet". The app implements no physics.
+`computeSunPosition()` in `apps/web/src/app.tsx` is the single call site into
+`@opensun/solar` (NREL SPA, validated against pvlib). The app implements no physics
+and converts to degrees only for display. The e2e reference angles are pinned at
+0.05° against values cross-checked with an independent NOAA implementation; they
+prove the wiring, not the algorithm — accuracy is `packages/solar`'s own suite.
 
-## Basemap
+## Basemap and licences
 
 MapLibre demo tiles (`https://demotiles.maplibre.org/style.json`) — vector, no API
 key, no sign-up. Underlying data is Natural Earth (public domain). The style's own
-attribution string is blank, so the app supplies the credit explicitly via
-`customAttribution`. E2E therefore needs network access to that host.
+attribution string is blank, so `ATTRIBUTIONS` in `apps/web/src/app.tsx` lists the
+sources explicitly; wave 2 appends its OSM/DEM entries to that array and the
+attribution control renders them.
+
+`maplibre-gl/LICENSE.txt` is copied from the installed package into the bundle at
+`/licenses/maplibre-gl-LICENSE.txt` by a Vite plugin (and served in dev), and linked
+from the attribution control. It is read from `node_modules` at build time so it can
+never go stale; it carries appended attributions for mapbox-gl-js, glfx.js and
+d3-color, so the bare BSD text is not a substitute.
+
+E2E needs network access to `demotiles.maplibre.org`.

@@ -5,10 +5,12 @@ import { lonLatToTileFraction } from "./tile.js";
 /**
  * A set of decoded DEM tiles at one zoom, sampled bilinearly.
  *
- * Coverage is explicit: a sample whose 2x2 neighbourhood touches a tile that is
- * not in the map is a hole and returns a Failure. Holes are never filled by
- * extrapolation or by interpolating across the gap — a fabricated elevation is
- * worse than a reported one.
+ * Coverage is explicit: if any tile that actually contributes to a sample's 2x2
+ * neighbourhood is missing, the sample is a hole and returns a Failure. Holes
+ * are never filled by extrapolation or by interpolating across the gap — a
+ * fabricated elevation is worse than a reported one. A neighbour whose bilinear
+ * weight is exactly zero (the sample sits on a pixel centre or a pixel row or
+ * column) contributes nothing and is not read, so it does not have to exist.
  */
 export type ElevationGrid = {
   readonly zoom: number;
@@ -44,6 +46,7 @@ export function sampleElevation(
   for (let dy = 0; dy <= 1; dy++) {
     for (let dx = 0; dx <= 1; dx++) {
       const w = (dx === 0 ? 1 - tx : tx) * (dy === 0 ? 1 - ty : ty);
+      // Zero weight contributes nothing, so a missing tile there is not a hole.
       if (w === 0) continue;
       const h = pixelAt(grid, x0 + dx, y0 + dy, n);
       if (!h.ok) return h;
@@ -82,17 +85,4 @@ function pixelAt(grid: ElevationGrid, gx: number, gy: number, n: number): Result
   const px = wx - tileX * size;
   const py = gy - tileY * size;
   return ok(tile.heights[py * size + px] as number);
-}
-
-/**
- * Ground elevation under an observer, metres. Same sampling as `sampleElevation`
- * — named separately because "the observer stands on a hole" is a distinct thing
- * for a caller to report.
- */
-export function observerGroundElevation(
-  grid: ElevationGrid,
-  lonDeg: number,
-  latDeg: number,
-): Result<number> {
-  return sampleElevation(grid, lonDeg, latDeg);
 }

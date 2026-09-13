@@ -15,7 +15,14 @@ import { err, ok, type Result } from "@opensun/data-model";
  */
 export type DemEncoding = "terrarium" | "mapbox";
 
-/** Decoded elevations in metres, row-major from the north-west pixel. */
+/**
+ * Decoded elevations in metres, row-major from the north-west pixel.
+ *
+ * Stored as Float32: exact for Terrarium's 1/256 m step and for Mapbox's 0.1 m
+ * step throughout the terrestrial range (|h| < 10 km), but Mapbox's step is
+ * progressively lost above ~1e6 m — a range no DEM of Earth uses. Use
+ * `decodeDemPixel` when a bit-exact round-trip of an arbitrary code is needed.
+ */
 export type DemTile = {
   readonly width: number;
   readonly height: number;

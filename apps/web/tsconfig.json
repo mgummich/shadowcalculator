@@ -6,5 +6,6 @@
     "outDir": "dist/tsc",
     "rootDir": "src"
   },
+  "references": [{ "path": "../../packages/solar" }],
   "include": ["src"]
 }

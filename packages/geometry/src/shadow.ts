@@ -1,4 +1,4 @@
-import { EPS_LENGTH } from "./epsilon.js";
+import { EPS_LENGTH, EPS_SIN } from "./epsilon.js";
 import { pointInPolygon } from "./polygon.js";
 import type { PolygonWithHoles, Prism, Ring, Vec2, Vec3 } from "./types.js";
 
@@ -16,13 +16,14 @@ export type PrismShadow =
   | { readonly kind: "shadow"; readonly pieces: readonly PolygonWithHoles[] }
   | {
       readonly kind: "none";
-      readonly reason: "sun-at-or-below-horizon" | "prism-at-or-below-plane";
+      readonly reason: "sun-at-or-below-min-altitude" | "prism-at-or-below-plane";
     };
 
 /**
  * Project `prism` onto the horizontal plane u = `planeHeight` for sun direction
  * `sunDir` — a unit ENU vector pointing FROM the scene TOWARDS the sun, so
- * `sunDir.u = sin(altitude)`.
+ * `sunDir.u = sin(altitude)`. Below EPS_SIN the sun is at or under the effective
+ * horizon and no shadow is emitted; see epsilon.ts for why that floor exists.
  *
  * Only the part of the prism above the plane casts onto it; the base outline is
  * clamped to the plane accordingly. Vertices are emitted in fixed index order.
@@ -32,8 +33,10 @@ export function projectPrismShadow(
   sunDir: Vec3,
   planeHeight: number,
 ): PrismShadow {
-  if (sunDir.u <= EPS_LENGTH) {
-    return { kind: "none", reason: "sun-at-or-below-horizon" };
+  // sunDir.u = sin(altitude) is dimensionless, and it divides every emitted
+  // coordinate, so it is floored by EPS_SIN rather than by a length tolerance.
+  if (sunDir.u <= EPS_SIN) {
+    return { kind: "none", reason: "sun-at-or-below-min-altitude" };
   }
   if (prism.roofHeight <= planeHeight + EPS_LENGTH) {
     return { kind: "none", reason: "prism-at-or-below-plane" };

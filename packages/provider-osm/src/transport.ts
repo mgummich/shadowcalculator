@@ -19,9 +19,16 @@ export interface OverpassRequest {
   /** Injected so callers (and tests) control the network. */
   fetchImpl: typeof fetch;
   endpoint?: string;
-  /** Both the Overpass server-side budget and the client abort deadline. Default 30 s. */
+  /** Overpass server-side budget. Default 30 s. The client waits longer (see below). */
   timeoutMs?: number;
 }
+
+/**
+ * Headroom between the server budget and the client abort deadline. Without it
+ * the client always aborts first and Overpass's own timeout `remark` — a far
+ * better diagnostic than "timed out" — could never reach the caller.
+ */
+const CLIENT_HEADROOM_MS = 5_000;
 
 const unavailable = <T>(detail: string): Result<T> =>
   err({ kind: "provider-unavailable", detail, provider: PROVIDER });
@@ -66,8 +73,9 @@ export async function fetchOverpass(request: OverpassRequest): Promise<Result<un
   const bboxError = validBBox(request.bbox);
   if (bboxError !== undefined) return err({ kind: "malformed-input", detail: bboxError });
 
-  const timeoutMs = request.timeoutMs ?? 30_000;
-  const query = buildQuery(request.bbox, timeoutMs / 1000);
+  const serverTimeoutMs = request.timeoutMs ?? 30_000;
+  const clientTimeoutMs = serverTimeoutMs + CLIENT_HEADROOM_MS;
+  const query = buildQuery(request.bbox, serverTimeoutMs / 1000);
 
   let response: Response;
   try {
@@ -75,27 +83,43 @@ export async function fetchOverpass(request: OverpassRequest): Promise<Result<un
       method: "POST",
       headers: { "Content-Type": "text/plain;charset=UTF-8" },
       body: query,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(clientTimeoutMs),
     });
   } catch (cause) {
     const name = cause instanceof Error ? cause.name : "";
     const detail =
       name === "TimeoutError" || name === "AbortError"
-        ? `Overpass request timed out after ${timeoutMs} ms`
+        ? `Overpass request timed out after ${clientTimeoutMs} ms`
         : `Overpass request failed: ${cause instanceof Error ? cause.message : String(cause)}`;
     return unavailable(detail);
   }
 
-  if (response.status === 429 || response.status === 504)
-    return unavailable(`Overpass rate limited or overloaded (HTTP ${response.status})`);
-  if (!response.ok) return unavailable(`Overpass returned HTTP ${response.status}`);
+  // The body is the only diagnostic Overpass gives for a query error (HTTP 400),
+  // and Retry-After is the one thing a caller needs to schedule its own retry.
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (cause) {
+    return unavailable(
+      `Overpass response body could not be read: ${cause instanceof Error ? cause.message : String(cause)}`,
+    );
+  }
+  const excerpt = text.trim().slice(0, 200);
 
-  const text = await response.text();
+  if (response.status === 429 || response.status === 504) {
+    const retryAfter = response.headers.get("Retry-After");
+    return unavailable(
+      `Overpass rate limited or overloaded (HTTP ${response.status}` +
+        `${retryAfter === null ? "" : `, Retry-After: ${retryAfter}`}): ${excerpt}`,
+    );
+  }
+  if (!response.ok) return unavailable(`Overpass returned HTTP ${response.status}: ${excerpt}`);
+
   let body: unknown;
   try {
     body = JSON.parse(text);
   } catch {
-    return unavailable(`Overpass returned a non-JSON body: ${text.slice(0, 200)}`);
+    return unavailable(`Overpass returned a non-JSON body: ${excerpt}`);
   }
 
   // Overpass reports query/server errors in a 200 response as `remark`.

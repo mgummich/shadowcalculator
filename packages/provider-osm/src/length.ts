@@ -3,13 +3,15 @@
 
 const FEET_TO_M = 0.3048;
 
-const NUMBER = String.raw`\d+(?:[.,]\d+)?`;
+// OSM wiki specifies "." as the decimal separator. "1,234" is not a length:
+// reading it as 1.234 m would be a 1000x error at the highest confidence label.
+const NUMBER = String.raw`\d+(?:\.\d+)?`;
 // 12 | 12 m | 12 metre(s)/meter(s)
 const METRES = new RegExp(String.raw`^(${NUMBER})\s*(?:m|metres?|meters?)?$`, "i");
 // 12 ft | 12 feet | 12' | 12'6" | 12' 6''
 const FEET = new RegExp(String.raw`^(${NUMBER})\s*(?:ft|feet|')(?:\s*(${NUMBER})\s*(?:in|inches|"|''))?$`, "i");
 
-const toNumber = (s: string): number => Number(s.replace(",", "."));
+const toNumber = (s: string): number => Number(s);
 
 /**
  * Parse an OSM length tag to metres. Returns undefined for anything that is not

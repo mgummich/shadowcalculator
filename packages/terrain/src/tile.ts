@@ -6,12 +6,15 @@
 /** Web Mercator is undefined at the poles; the scheme is cut at this latitude. */
 export const MAX_MERCATOR_LAT_DEG = 85.0511287798066;
 
+/**
+ * Tile coordinate. `x`/`y` are integer tile indices for a whole tile, or
+ * fractional when a position inside a tile is meant: the integer part is the
+ * tile index and the fraction is the position within it.
+ */
 export type Tile = { readonly z: number; readonly x: number; readonly y: number };
-/** Fractional tile coordinate: integer part = tile index, fraction = position inside it. */
-export type TileFraction = { readonly z: number; readonly x: number; readonly y: number };
 
 /** lon/lat (degrees) -> fractional tile coordinate at zoom `z`. Latitude is clamped. */
-export function lonLatToTileFraction(lonDeg: number, latDeg: number, z: number): TileFraction {
+export function lonLatToTileFraction(lonDeg: number, latDeg: number, z: number): Tile {
   const n = 2 ** z;
   const lat = Math.min(MAX_MERCATOR_LAT_DEG, Math.max(-MAX_MERCATOR_LAT_DEG, latDeg));
   const latRad = (lat * Math.PI) / 180;
@@ -28,16 +31,14 @@ export function lonLatToTile(lonDeg: number, latDeg: number, z: number): Tile {
   return { z, x: Math.floor(f.x), y: Math.floor(f.y) };
 }
 
-/** Fractional tile coordinate -> lon/lat (degrees). Inverse of `lonLatToTileFraction`. */
-export function tileFractionToLonLat(f: TileFraction): { lon: number; lat: number } {
-  const n = 2 ** f.z;
-  const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * f.y) / n)));
-  return { lon: (f.x / n) * 360 - 180, lat: (latRad * 180) / Math.PI };
-}
-
-/** North-west corner of a tile, lon/lat degrees. */
+/**
+ * Tile coordinate -> lon/lat (degrees). Inverse of `lonLatToTileFraction`.
+ * For integer `x`/`y` this is the tile's north-west corner.
+ */
 export function tileToLonLat(tile: Tile): { lon: number; lat: number } {
-  return tileFractionToLonLat(tile);
+  const n = 2 ** tile.z;
+  const latRad = Math.atan(Math.sinh(Math.PI * (1 - (2 * tile.y) / n)));
+  return { lon: (tile.x / n) * 360 - 180, lat: (latRad * 180) / Math.PI };
 }
 
 /**
@@ -50,7 +51,7 @@ export function tilePixelToLonLat(
   py: number,
   tileSize: number,
 ): { lon: number; lat: number } {
-  return tileFractionToLonLat({
+  return tileToLonLat({
     z: tile.z,
     x: tile.x + (px + 0.5) / tileSize,
     y: tile.y + (py + 0.5) / tileSize,
