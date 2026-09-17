@@ -23,9 +23,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+      - run: npm run verify
       # The browser gate the milestone requires, in CI: a headless Chromium run of every
       # scenario, which fails on any console error and asserts the map actually painted
       # before each screenshot. Screenshots/diagnostics land in artifacts/ (gitignored).
