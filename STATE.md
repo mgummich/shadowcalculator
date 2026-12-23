@@ -3,7 +3,8 @@
 Status: Milestone 1 (Phase 1) PASS and still green. Phase 2 (Data Quality) is
 IMPLEMENTED, VERIFIED and through two critique rounds (first FAIL with 11
 defects, second FAIL with one half-fix; both closed and pinned). No phase-2 work
-remains open. The tree is UNCOMMITTED: the next action is to commit Phase 2.
+remains open. Phase 2 is MERGED to `main` as `7a630aa` (PR #2, 2026-12-23) and
+deployed to GitHub Pages. Next action: plan Phase 3.
 
 ## Phase 2 scope delivered
 
@@ -13,7 +14,7 @@ remains open. The tree is UNCOMMITTED: the next action is to commit Phase 2.
 | P2-OVERTURE | DONE | builder | packages/provider-overture | 13 tests |
 | P2-CITYJSON | DONE | builder | packages/provider-cityjson | 10 tests; projected CRS rejected by policy |
 | P2-TERRAIN | DONE | builder + integrator | packages/terrain | 49 tests |
-| P2-OSM | DONE | builder | packages/provider-osm (+height.ts, vegetation.ts) | 54 tests |
+| P2-OSM | DONE | builder | packages/provider-osm (+height.ts, vegetation.ts) | 54 tests + 3 prototype-key guard (see `## Post-merge fix`) |
 | P2-CONFLATE | DONE | integrator | packages/analysis/src/{conflate,footprint-overlap}.ts | 19 tests |
 | P2-LOADSCENE | DONE | integrator | packages/analysis/src/scene-load.ts | 15 tests incl. per-provider rejection attribution |
 | P2-FIXTURES | DONE | builder | validation/data-quality | DQ-01..DQ-12 |
@@ -26,7 +27,8 @@ remains open. The tree is UNCOMMITTED: the next action is to commit Phase 2.
 
 Types: `npx tsc -b && npx tsc -p e2e && npx tsc -p validation` — clean. All three
   projects are in `npm run typecheck`, and CI runs it.
-Tests: `npx vitest run` — 45 files, 418 tests pass. No Phase 1 test case was
+Tests: `npx vitest run` — 45 files, 421 tests pass (418 + 3 from the post-merge
+  fix, re-run 2026-12-23). No Phase 1 test case was
   deleted (`git diff -U0 -- '*.test.ts' | grep -E '^-.*\bit\('` is empty), so
   every Phase 1 case still passes; the Phase 1 baseline was 28 files / 311.
 Build: `npm run build` — succeeds.
@@ -46,6 +48,21 @@ Licences: 141 node_modules package dirs scanned, 0 copyleft / unknown /
   third-party dependency in Phase 2 — the only package-lock additions are the
   two new workspace packages; all four providers are dependency-free TypeScript.
 Perf: re-measured this tree (see `## Performance`).
+
+## Post-merge fix (2026-12-23)
+
+Automated security review of PR #2 found `BUILDING_TYPE_HEIGHT_M[type]` in
+`packages/provider-osm/src/height.ts` resolved `building=constructor` (also
+`toString`, `__proto__`) to an `Object.prototype` member, i.e. a non-numeric
+inferred height. Fixed with an `Object.hasOwn` lookup; pinned by an `it.each` in
+`parse.test.ts` that fails without the fix. Other constant-map lookups in the
+providers are keyed by typed unions, not raw tags.
+
+CI on GitHub (`CI and Pages`), all success: PR run `51298116327` (3m18s), PR run
+with the fix `51299055548` (2m55s), `main` run `51299443857` (build + deploy,
+4m28s). First time the headless e2e suite ran in CI. `main` has no required
+status checks, so `gh pr merge --auto` merged before the last PR run finished; it
+passed afterwards.
 
 ## Phase 2 architecture
 
