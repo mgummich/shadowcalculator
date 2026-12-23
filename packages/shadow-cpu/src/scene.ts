@@ -143,6 +143,26 @@ export function prepareScene(scene: Scene, terrain?: TerrainInput): Result<Prepa
         "no DEM supplied: the terrain horizon was not evaluated and all heights are " +
         "taken relative to a single shared ground datum",
     });
+  } else {
+    // The DEM's own caveats must travel with every answer that used it, not only sit in
+    // the terrain-provenance panel: a DSM (or a mosaic whose surface is unclassified)
+    // already contains buildings and canopy, so sampling it as bare ground double-counts
+    // the obstacles modelled separately.
+    //
+    // The wording lives once, in `@opensun/terrain`'s `buildDemQuality`, and is forwarded
+    // here. A scene that declares a DSM but carries no quality block (a hand-built scene
+    // feeding the engine directly) still gets the caveat, from `model` alone.
+    const terrainQuality = scene.terrain?.quality;
+    if (terrainQuality !== undefined) {
+      for (const assumption of terrainQuality.assumptions) {
+        limitations.push({ kind: "data-limitation", detail: assumption });
+      }
+    } else if (scene.terrain?.model !== undefined && scene.terrain.model !== "DTM") {
+      limitations.push({
+        kind: "data-limitation",
+        detail: `terrain surface model is ${scene.terrain.model}: elevations may already include buildings and canopy, so an answer derived from it can double-count obstacles modelled separately`,
+      });
+    }
   }
   const buildings: PreparedObstacle[] = [];
   for (const b of scene.buildings) {

@@ -1,5 +1,4 @@
 from pvlib import spa
-import numpy as np
 
 def fmt(a):
     rows = []

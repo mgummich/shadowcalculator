@@ -56,11 +56,78 @@ They are tracked separately from the Apache-2.0 code licence.
 | Data source | Verified terms | Attribution required | Notes |
 |---|---|---|---|
 | OpenStreetMap | **ODbL 1.0** (data); cartography/tiles CC-BY-SA 2.0 | Credit "© OpenStreetMap contributors" and state the data is available under the Open Database License. Exact placement rules per https://osmfoundation.org/wiki/Licence/Attribution_Guidelines | Share-alike: a **Derivative Database** (e.g. a building-footprint set derived from OSM) must be published under ODbL if distributed. A *Produced Work* — rendered images, shadow rasters, computed sun-hour numbers — may be released under any licence, but must carry the attribution. Source: https://www.openstreetmap.org/copyright |
-| Overture Maps | Per-theme, not uniform: buildings, base, divisions, transportation = **ODbL** (OSM-derived); places = **CDLA-Permissive-2.0** (+ Apache-2.0 Foursquare, CC0 AllThePlaces); addresses = mixed CC BY 4.0 / CC0 / national open licences | "Overture Maps Foundation, overturemaps.org" plus the per-source notices for the themes used (e.g. "© OpenStreetMap contributors", CC BY 4.0 credits for Esri/Google/Microsoft inputs) | Using the buildings theme inherits the OSM ODbL obligations above. Source: https://docs.overturemaps.org/attribution/ |
+| Overture Maps (see the per-provider section below for the full buildings-theme record) | Per-theme, not uniform: buildings, base, divisions, transportation = **ODbL** (OSM-derived); places = **CDLA-Permissive-2.0** (+ Apache-2.0 Foursquare, CC0 AllThePlaces); addresses = mixed CC BY 4.0 / CC0 / national open licences | "Overture Maps Foundation, overturemaps.org" plus the per-source notices for the themes used (e.g. "© OpenStreetMap contributors", CC BY 4.0 credits for Esri/Google/Microsoft inputs) | Using the buildings theme inherits the OSM ODbL obligations above. Source: https://docs.overturemaps.org/attribution/ |
 | SRTM (SRTMGL1 v003, NASA/USGS) | Openly shared without restriction under the EOSDIS Data Use policy; effectively public domain | Not legally required; citation requested: NASA JPL (2013), NASA Shuttle Radar Topography Mission Global 1 arc second, https://doi.org/10.5067/MEASURES/SRTM/SRTMGL1.003 | Source: https://www.earthdata.nasa.gov/data/catalog/lpcloud-srtmgl1-003 |
 | Copernicus DEM (GLO-30 / GLO-90) | Free for the general public under the Copernicus DEM licence | Required notice when distributing or showing to the public: "© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved." | Licence PDF: https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf. Registry: https://registry.opendata.aws/copernicus-dem/ |
 | AWS Terrain Tiles (Mapzen / tilezen joerd) | Mixed per source tile; no single licence | Must credit every source covering the viewed area, e.g. "3DEP data courtesy of the U.S. Geological Survey", "SRTM data courtesy of the U.S. Geological Survey", "© Kartverket" (NO, CC BY 4.0), "© Commonwealth of Australia (Geoscience Australia) 2017" (CC BY 4.0), "Contains information licensed under the Open Government Licence – Canada", "© Environment Agency copyright and/or database right 2015" (OGL v3), "Produced using Copernicus data and information funded by the European Union - EU-DEM layers" | Full table: https://github.com/tilezen/joerd/blob/master/docs/attribution.md. If terrain tiles are used, the app must surface the full attribution list, not a single line. |
 | USGS 3DEP / The National Map | Public domain, no usage restrictions | Not required; requested: "Data available from U.S. Geological Survey, National Geospatial Program." | Source: https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map |
+
+## Per-provider data terms (Phase 2)
+
+Every provider implemented in `packages/provider-*` records the full set below.
+A provider is **not complete** until its row is filled in.
+
+### Overture Maps — buildings theme (`packages/provider-overture`)
+
+| Field | Value |
+|---|---|
+| Name | Overture Maps buildings theme |
+| Owner | Overture Maps Foundation (a Linux Foundation project) |
+| Licence / terms | **ODbL 1.0** for the buildings theme, inherited from its OpenStreetMap input. Other themes differ — see the data table above; only the buildings theme is used here |
+| Attribution | Both are mandatory whenever buildings-theme data is shown: "Overture Maps Foundation, overturemaps.org" **and** "© OpenStreetMap contributors". The OSM credit is not optional for this theme |
+| Redistribution | ODbL share-alike applies. A derived building-footprint **database** that is distributed must be released under ODbL. Rendered images, shadow rasters and computed sun-hour numbers are Produced Works and may carry any licence, but must carry the attribution |
+| Cache / storage | Overture is published as versioned GeoParquet releases on S3 and Azure blob storage, not a live API. There is no expiry or cache-lifetime term: a downloaded extract may be kept indefinitely. Redistributing a raw extract is redistributing an ODbL database and carries the share-alike obligation above |
+| API limits | **Not applicable** — bulk object storage, no rate-limited API. (Recorded explicitly so a reader can tell "no limit exists" from "not researched".) |
+| Source / docs | https://docs.overturemaps.org/attribution/ , https://docs.overturemaps.org/schema/reference/buildings/building/ |
+
+### Mapbox Terrain-RGB (`MAPBOX_TERRAIN_RGB_SOURCE`, defined but NOT wired to a live token)
+
+| Field | Value |
+|---|---|
+| Name | Mapbox Terrain-RGB v1 |
+| Owner | Mapbox, Inc. |
+| Licence / terms | **Not open data.** Requires a Mapbox account and access token; governed by the Mapbox Terms of Service, https://www.mapbox.com/legal/tos |
+| Attribution | "© Mapbox © OpenStreetMap" with a link to https://www.mapbox.com/about/maps/ |
+| Redistribution | Prohibited. Tiles may not be redistributed or served from a mirror |
+| Cache / storage | Restricted — the ToS forbids storing or caching tiles beyond permitted client-side use; no self-hosted mirror |
+| API limits | Rate-limited and billed per request; see https://www.mapbox.com/pricing |
+| Source / docs | https://docs.mapbox.com/data/tilesets/reference/mapbox-terrain-rgb-v1/ |
+
+This source descriptor exists so the DEM path is genuinely multi-provider, but
+**no token is shipped and no request is ever made to it.** Wiring it to a live
+token requires accepting every constraint above; until then it is a descriptor
+only.
+
+### No DSM source is shipped
+
+No genuinely free, globally-covering DSM (surface model, includes buildings and
+canopy) tile endpoint was identified, and inventing a URL that does not exist
+would be worse than admitting the gap. The DSM code path is real and tested —
+the terrain tests drive it with a local fixture source, and `?scene=quality`
+carries a synthetic DSM — but the data is not yet available.
+
+### CityJSON — the format (`packages/provider-cityjson`)
+
+| Field | Value |
+|---|---|
+| Name | CityJSON encoding of the OGC CityGML data model |
+| Owner | 3D geoinformation group, TU Delft (specification); OGC (the CityGML model it encodes) |
+| Licence / terms | The **specification** is a published open standard, freely implementable; implementing a reader creates no obligation. The specification text is CC BY 4.0 |
+| Attribution | None required to implement the format |
+| Redistribution | Not applicable to the format itself |
+| Cache / storage | Not applicable to the format itself |
+| API limits | Not applicable — CityJSON files are loaded from a file or URL, there is no service |
+| Source / docs | https://www.cityjson.org/specs/ |
+
+**The format carries no data terms; every CityJSON dataset carries its own.** A
+CityJSON file loaded into OpenSun inherits the licence of the municipality or
+agency that published it (3D BAG, Helsinki, New York, Zürich and so on all
+differ, from CC0 to attribution-required national licences). Those terms bind
+the output, so **a dataset must have its terms recorded in this table before it
+is shipped as a built-in source.** No such dataset is shipped: the CityJSON path
+reads a file the user supplies, and the app surfaces whatever provenance the
+document itself declares.
+
 
 ## How to add a dependency
 

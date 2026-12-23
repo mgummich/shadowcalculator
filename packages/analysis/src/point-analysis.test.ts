@@ -4,6 +4,7 @@ import { enuToLonLat } from "@opensun/geometry";
 import type { TerrainInput } from "@opensun/shadow-cpu";
 import { lonLatToTile, tileKey, tilePixelToLonLat, type DemTile, type ElevationGrid } from "@opensun/terrain";
 import { analyzePoint, type PointAnalysisRequest } from "./point-analysis.js";
+import { NO_CONFLATION } from "./conflate.js";
 import type { LoadedScene, SourceInfo } from "./scene-load.js";
 
 const ORIGIN = { lon: 0, lat: 0 };
@@ -56,7 +57,10 @@ function loadedScene(scene: Scene): LoadedScene {
     scene,
     buildingCount: scene.buildings.length,
     vegetationCount: scene.vegetation.length,
-    heightQuality: { surveyed: scene.buildings.length, explicit: 0, levels: 0, inferred: 0, default: 0 },
+    heightQuality: { surveyed: scene.buildings.length, explicit: 0, derived: 0, levels: 0, inferred: 0, default: 0 },
+    metrics: NO_CONFLATION,
+    conflictCount: 0,
+    rejectedByProvider: {},
     sources: SOURCES,
     failures: [],
     timingsMs: { buildings: 0, terrain: 0, total: 0 },

@@ -1,159 +1,319 @@
 # OpenSun State
 
-Status: Milestone 1 PASS. Opus M1-CRIT-5 (HIGH) returned PASS, score 9.0, after five
-critique rounds; every ranked defect from all five rounds is fixed and re-verified.
-Phase: complete
-Next action: nothing outstanding. The tree is UNCOMMITTED — 26 files changed. Commit
-when asked; nothing here is blocked on it.
+Status: Milestone 1 (Phase 1) PASS and still green. Phase 2 (Data Quality) is
+IMPLEMENTED, VERIFIED and through two critique rounds (first FAIL with 11
+defects, second FAIL with one half-fix; both closed and pinned). No phase-2 work
+remains open. The tree is UNCOMMITTED: the next action is to commit Phase 2.
 
-## Critic history
-M1-CRIT-1: FAIL 5.0 — 10 defects, 2 critical (terrain march killed every point query;
-  shadow plane at 0 vs DEM datum displaced every shadow ~287 m). All fixed at root.
-M1-CRIT-2: FAIL 7.6 — 11/11 prior fixes CONFIRMED. 8 remain: silent 500 m march cap
-  (critical, reintroduced the same invariant by configuration), exposure discarding
-  per-sample limitations, a map-readiness race making the e2e gate ~33% flaky, plus
-  the dead-export claim and 4 cosmetic/doc defects. All 8 fixed in M1-FIX-C.
+## Phase 2 scope delivered
 
-The e2e flake had a deeper cause than the race: `page.waitForFunction(() => promise)`
-returns a Promise, which is always truthy, so the readiness wait resolved on the first
-frame regardless of the value it resolved to. Every scenario's "wait for map loaded"
-was a near no-op. Replaced by `waitForMapLoaded()` in e2e/harness.ts, which polls via
-`page.evaluate()` (that one does await an async predicate). This means e2e results
-recorded BEFORE this fix were weaker than they appeared.
-
-M1-CRIT-4: FAIL 7.8 — 1 blocker: the relative fps gate still flaked 3/20 because the
-  measurement is network-bound, so healthy (10.3-31 fps) and regressed (~20 fps)
-  distributions overlap and NO margin separates them. Resolved by removing the
-  throughput assertion from the gate and keeping fps as a recorded measurement.
-M1-CRIT-5: PASS 9.0 — E1/E2/E3 confirmed fixed; the removal judged a correct call,
-  not a coverage deletion, since the assertion could not distinguish healthy from
-  regressed and the real render evidence (renderedFeatureCount > 0, camera-vs-state,
-  the metric shadow-extent check) never lived there. One LOW defect left: e2e port
-  isolation — since fixed.
-
-M1-CRIT-3: FAIL 8.0 — all 8 prior fixes CONFIRMED, e2e confirmed genuinely gating.
-  5 remain: the `boot` absolute frame floor (~1/3 red on an unmodified tree), 112
-  un-collapsed terrain-truncation limitations in the UI (introduced by the C1+C2
-  fixes together), a navigation-race test that did not exercise the race, a leftover
-  e2e wrapper, and stale claims in STATE.md. All 5 fixed in M1-FIX-D.
-
-## IDs
 | ID | State | Owner | Files | Evidence |
-| W1-DM | DONE | builder | packages/data-model | 57 tests |
-| W1-SOL | DONE | builder | packages/solar, validation/pvlib | 629 pvlib cases, max 5.04e-12 deg |
-| W1-GEO | DONE | builder | packages/geometry | 68 tests |
-| W1-LIC | DONE | builder | docs/LICENSING.md, THIRD_PARTY_NOTICES.md | audit: 139 pkgs, 0 copyleft |
-| W1-VER | DONE | builder | apps/web shell + e2e harness | harness gates green |
-| W2-OSM | DONE | builder | packages/provider-osm | 44 tests |
-| W2-TER | DONE | builder | packages/terrain | 38 tests incl. DEM transport |
-| W2-CPU | DONE | builder | packages/shadow-cpu | visibility/shadows/exposure tested |
-| W3-DEM | DONE | builder | packages/terrain/src/source.ts | 7 tests; partial coverage degrades to holes |
-| W3-REF | DONE | builder | validation/reference-scenes | REF-01..08 pass |
-| W3-ANA | DONE | builder | packages/analysis | 19 tests |
-| W3-WEB | DONE | builder | apps/web | 19 e2e scenarios, screenshots inspected |
-| W3-E2E | DONE | builder | e2e | 19 scenarios pass |
-| M1-CRIT-1 | DONE | Opus critic | — | FAIL 5.0, 10 ranked defects |
-| M1-FIX-A | DONE | builder | packages/{terrain,shadow-cpu,analysis} | both criticals fixed at root |
-| M1-FIX-B | DONE | builder | apps/web, e2e | defects 3-10 fixed, evidence recaptured |
-| M1-SIMP | DONE | integrator | docs, app.tsx, artifacts | see Gate: dead-export measurement |
+| --- | --- | --- | --- | --- |
+| P2-CONTRACT | DONE | integrator | packages/data-model/src/{quality,candidate,types,validate}.ts | tsc clean; additive; Phase 1 types kept |
+| P2-OVERTURE | DONE | builder | packages/provider-overture | 13 tests |
+| P2-CITYJSON | DONE | builder | packages/provider-cityjson | 10 tests; projected CRS rejected by policy |
+| P2-TERRAIN | DONE | builder + integrator | packages/terrain | 49 tests |
+| P2-OSM | DONE | builder | packages/provider-osm (+height.ts, vegetation.ts) | 54 tests |
+| P2-CONFLATE | DONE | integrator | packages/analysis/src/{conflate,footprint-overlap}.ts | 19 tests |
+| P2-LOADSCENE | DONE | integrator | packages/analysis/src/scene-load.ts | 15 tests incl. per-provider rejection attribution |
+| P2-FIXTURES | DONE | builder | validation/data-quality | DQ-01..DQ-12 |
+| P2-UI | DONE | builder + integrator | apps/web/src, e2e/quality.spec.ts | 26 e2e scenarios; screenshots INSPECTED |
+| P2-LIC | DONE | integrator | docs/LICENSING.md | 141 package dirs scanned, 0 copyleft/unknown |
+| P2-CRIT | FAIL then fixed | critic (subagent; see Models) | — | critique report in this file's history |
+| P2-SIMP | DONE | integrator | — | see `## Simplification sweep` |
 
-## Gate (measured 2026-09-13, current tree)
-Build: `npm run build` ok (vite; bundle ~1.34 MB, size warning only)
-Types: `npm run typecheck` clean (`tsc -b && tsc -p e2e`)
-Lint: none configured (deliberate; tsc strict is the gate)
-Tests: `npm test` — 28 files, 311 tests pass
-E2E: `npm run test:e2e` — 19 scenarios, 8 consecutive full runs green, plus
-  `--repeat-each=12` on `boot` (12/12). The relative fps gate that replaced the
-  absolute one ALSO flaked (Opus M1-CRIT-4 measured 3 failures in 20 boot runs;
-  healthy runs span 10.3-31 fps on a 61 Hz ceiling, overlapping the ~20 fps
-  regression it was meant to catch). Root cause: `sampleFrames` eases the camera
-  over FRESH BASEMAP TILES, so renderFps is network-bound, not render-bound. No
-  constant margin can separate healthy from regressed. Resolved by removing the
-  throughput assertion from the gate entirely and asserting LIVENESS instead
-  (`frames.renders > 0` — a dead render loop gives 0, a slow one gives many).
-  The fps numbers are still recorded in artifacts/<scenario>/diagnostics.json as
-  measurement. AGENTS.md puts performance under "measure", not under "gate".
-  The earlier unattributed failure was ATTRIBUTED by M1-CRIT-5: four tests failed
-  with `net::ERR_CONNECTION_REFUSED` at `page.goto`, i.e. transport-level, not an
-  application assertion. A concurrent run's webServer teardown killed the preview
-  server mid-run. No app code can produce that against its own static server.
-  Fixed at source: playwright.config.ts now takes OPENSUN_E2E_PORT so concurrent
-  runs can be isolated. Verified on both the default port and OPENSUN_E2E_PORT=4188,
-  19/19 each.
-Licences: 139 packages, 0 copyleft / unknown / UNLICENSED. No dependency added this milestone.
-Dead exports: measured by parsing which symbols are actually imported from each
-  package barrel outside that package (not word-matching — my first sweep did that
-  and wrongly reported none). M1-FIX-C un-exported 16 value symbols; I removed 4
-  more (EPS_LENGTH, PROVIDER, SUNNY_TRANSMISSION_THRESHOLD, prepareScene) plus the
-  PreparedObstacle/PreparedScene types that only prepareScene produced. What remains
-  unimported by name is types that name a public function's parameters or returns
-  (e.g. LoadElevationGridRequest for loadElevationGrid) — load-bearing API surface,
-  deliberately kept.
-console.* in shipped src: none. TODO/FIXME in src: none.
+## Gate (measured 2026-10-21, current tree)
 
-## Validation
-Solar: VERIFIED vs pvlib 0.15.2, 629 cases 2000-2050. Max |d elevation| 5.04e-12 deg,
-  max |d azimuth| 1.38e-11 deg, against a 5e-4 deg tolerance declared before measuring
-  and never weakened. NREL A.5 anchor: zenith 3.7e-6 deg, azimuth 3.7e-5 deg.
-Scene fixtures: REF-01..08, see docs/SCIENTIFIC_VALIDATION.md section 8. Hand-derived
-  invariants, not snapshots.
-Shadow geometry, end to end: e2e reads the unprocessed GeoJSON the app hands MapLibre
-  and measures the extent in metres via WGS84 lonLatToEnu. Sun pinned at
-  t=2026-03-28T11:19:00Z (Munich az 180.0906 deg, alt 44.9518 deg, NREL SPA);
-  expected extent derived by trig from that reference, tolerance SHADOW_TOLERANCE_M 0.5 m.
-GPU parity: n/a. There is no GPU path, so `backend` is always "cpu". The milestone's
-  "CPU fallback when WebGPU unavailable" is satisfied VACUOUSLY — worth stating plainly
-  rather than claiming a fallback was engineered.
+Types: `npx tsc -b && npx tsc -p e2e && npx tsc -p validation` — clean. All three
+  projects are in `npm run typecheck`, and CI runs it.
+Tests: `npx vitest run` — 45 files, 418 tests pass. No Phase 1 test case was
+  deleted (`git diff -U0 -- '*.test.ts' | grep -E '^-.*\bit\('` is empty), so
+  every Phase 1 case still passes; the Phase 1 baseline was 28 files / 311.
+Build: `npm run build` — succeeds.
+E2E: `npm run test:e2e` — 26/26 pass (1.9 m), including the 7 quality scenarios.
+  CI now runs the same suite headless and uploads `artifacts/` on every run.
+  Screenshots INSPECTED, not just produced: quality-inspector-height,
+  quality-inspector-conflict, quality-inspector-roof, quality-overlay,
+  quality-legend-tiers, quality-terrain-provenance, quality-failure-dem-abort,
+  verify-terrain, verify-shadows, accessibility-360. Evidence that the overlay
+  really renders: overlay-on differs from overlay-off by 27 454 px over the five
+  roofs, and shows the A/D/C/I caps. Evidence for the new `derived` tier: the
+  `?scene=quality` fixture's CityJSON LoD1 building paints purple
+  (`#805ad5`), not the fallback "Default (unknown)" red.
+Licences: 141 node_modules package dirs scanned, 0 copyleft / unknown /
+  UNLICENSED (102 MIT, 16 Apache-2.0, 15 ISC, 6 BSD, 1 MIT-or-Apache-2.0, 1
+  CC-BY-4.0 = caniuse-lite, already recorded in THIRD_PARTY_NOTICES.md). NO new
+  third-party dependency in Phase 2 — the only package-lock additions are the
+  two new workspace packages; all four providers are dependency-free TypeScript.
+Perf: re-measured this tree (see `## Performance`).
 
-## Performance
-Point query: 0.097 ms (REF-04 dense synthetic block). Target <20 ms — met.
-Daily exposure: 43.351 ms for a full day at 1 min sampling (1440 samples). Product
-  default is 5 min. Target <50 ms — met.
-Map: 60.5 fps / 16.5 ms mean / 16.8 ms p95, headless Chromium, boot scenario.
-Shadow update on slider drag: re-projects shadows only; exposure is not recomputed.
-Map renderFps: recorded per scenario in artifacts/<scenario>/diagnostics.json. NOT a
-  pass/fail gate — it is network-bound (the sample drives an easeTo that fetches new
-  basemap tiles), so it measures tile latency as much as render throughput. Observed
-  range 10.3-31 fps against a ~61 Hz vsync ceiling.
+## Phase 2 architecture
 
-## Blockers
-- No CI. The pvlib pin and the spa-tables.ts byte-identity check are unenforced.
-- validation/ has no tsconfig, so `tsc -b` does not cover the reference scenes; they
-  are typechecked only via vitest.
-- (resolved in M1-FIX-D) the `boot` frame gate was an absolute floor on a
-  machine-variance measurement and failed at 22 and 24 without any regression.
-- Real Overpass/AWS endpoints are never hit by the test suite (sandbox has no route to
-  them). Every provider path is exercised against intercepted fixtures, so the live
-  network contract is verified by construction, not observation.
+Pipeline, documented in `docs/DATA_MODEL.md` (Phase 2 section):
 
-## Decisions
-- npm workspaces + Vite + Vitest. No monorepo tool until measured need.
-- No lint/prettier; tsc strict is the gate.
-- Apache-2.0. SunLife upstream could not be located; treated as no-port.
-- SPA coefficient tables extracted from pvlib (BSD-3-Clause); notice retained.
-- Empty packages are deleted, not reserved. No `map-maplibre`, no `shadow-gpu`.
-- Internals: metres, radians, UTC epoch ms, WGS84 at the API edge, ENU for geometry.
-- Exposure sampling is the midpoint rule; `intervalMinutes` is in every result and
-  is always displayed.
-- SUNNY_TRANSMISSION_THRESHOLD = 0.5 splits sunny from shaded.
-- The solar day is `lon/15` hours from UTC — deterministic, no timezone database, and
-  the meaningful day for a direct-sun question.
-- Verify scenes are bundled synthetic scenes behind `?scene=`, not routes. No router.
-- A source is credited in the attribution bar only when its status is "loaded".
-- `buildAttribution` returns data rendered as JSX, never HTML — a provider string can
-  never become markup.
+```
+raw provider data -> validate -> BuildingCandidate -> identity/dedup
+  -> field-level selection -> BuildingObstacle
+```
+
+- `packages/data-model/src/quality.ts` — `DataQualityLevel/Issue/Result`,
+  `DataSourceRef`, `HeightMethod` + `HEIGHT_METHOD_RANK`/`HEIGHT_METHOD_LEVEL`,
+  `HeightResult`, `RoofResult`, `BuildingQuality`, `VegetationQuality`,
+  `SourceConflict`, `ROOF_SHAPE_NAMES`/`isRoofShape` (one exhaustive map, so the
+  providers' roof-shape whitelists cannot drift from the union).
+  No global confidence score anywhere.
+- `packages/data-model/src/candidate.ts` — `BuildingCandidate`, `CrossRef`.
+- `packages/analysis/src/conflate.ts` — union-find dedup (cross-reference pass
+  first, then geometry), field-level selection, conflict recording, metrics.
+- `packages/analysis/src/footprint-overlap.ts` — sampled IoU over the
+  bounding-box intersection + exact shoelace areas in the scene ENU frame.
+- `BuildingObstacle` gained OPTIONAL `quality`, `heightMethod`, `roof`,
+  `conflicts`, `mergedFrom`; `VegetationObstacle` gained OPTIONAL `kind`,
+  `crownDiameterMetres`, `leafType`, `quality`. `heightQuality` is unchanged in
+  position (still mandatory) and gained one value, `derived` (see below).
+- `TerrainRef` gained MANDATORY `model: "DTM" | "DSM" | "unknown"` plus optional
+  `verticalDatum`, `version`, `quality`.
+
+## Durable decisions (Phase 2)
+
+- A provider NEVER applies the fallback height. A candidate with no known height
+  has `height: undefined`; the single blanket default is applied once, during
+  selection.
+- `HEIGHT_METHOD_LEVEL` is the authority for what level a method may claim.
+  Providers may not hand-pick a level.
+- **`authoritative-lod` is an assumption, and the value says so.** CityJSON
+  decides the method from the LoD number alone and no CityJSON document states
+  how its geometry was obtained, so every such height carries
+  "LoD >= 2 treated as a surveyed/cadastral 3D model: the document does not
+  state how its geometry was obtained". OSM never emits `surveyed`/
+  `authoritative`.
+- **The legacy `HeightQuality` has one tier per `HeightMethod`** (`surveyed`,
+  `explicit`, `derived`, `levels`, `inferred`, `default`) so it cannot disagree
+  with `quality.height.level` about the same value. Before this, a
+  geometry-derived height rendered as "Explicit height". The buildings layer's
+  colour `match` and the legend are both DERIVED from `HEIGHT_QUALITY_COLORS`
+  rather than hand-listed, so a tier can never be silently omitted from one and
+  not the other.
+- **A DEM's own caveats reach the numerical result.** The strings are authored
+  once in `@opensun/terrain`'s `buildDemQuality`; `prepareScene` forwards them as
+  `data-limitation`s, and derives one from `TerrainRef.model` alone when a scene
+  declares a DSM with no quality block. A shadow/exposure answer computed from a
+  DSM or an unclassified mosaic therefore says so; a DTM is silent.
+- Dedup is biased against false merges. Never merge: two candidates from the
+  SAME provider; a building part against a non-part. Geometry merge needs
+  IoU >= 0.6 AND centroid distance <= 25 m. A shared party wall scores IoU 0.
+- Provider trust order (`cityjson`, `overture`, `osm`) only breaks EXACT ties.
+- Conflicts are recorded, never averaged. Footprint disagreement below IoU 0.9,
+  height disagreement beyond max(2 m, 15%). The selected value's quality gains
+  the `provider-conflict` issue.
+- Determinism: candidates sorted by id first, union-find merges toward the lower
+  index, groups emitted in ascending root order, every tie has an explicit rule.
+  `CandidateGroup.matchedBy` is derived from the members, not accumulated during
+  the merges (a union-find root changes as a set grows, so an accumulated flag
+  reported whichever merge happened last).
+- `TERRARIUM_SOURCE.model` and `MAPBOX_TERRAIN_RGB_SOURCE.model` are `"unknown"`,
+  not `"DTM"`: the mosaic mixes lidar bare earth (3DEP, Kartverket) with SRTM
+  C-band radar, which reflects off canopy and rooftops.
+- `MAPBOX_TERRAIN_RGB_SOURCE` is a descriptor only: no token is shipped and no
+  request is ever made to it. **No DSM source is shipped** — no free global DSM
+  endpoint was found, and inventing a URL would be worse than admitting the gap.
+  The DSM code path is real and tested (a local fixture + `?scene=quality`).
+- CityJSON accepts ONLY geographic WGS84 CRS. Any projected CRS is rejected as
+  `unsupported-capability` rather than reprojected.
+- Overture/CityJSON take ALREADY-FETCHED data in `loadScene`
+  (`overtureBuildings`, `cityJsonDocument`).
+- Vegetation Phase 2 fields go THROUGH `parseVegetationObstacle`; the boundary
+  validator stays the only place provider data is checked.
+- DEM source selection is list order, first success. No scoring, no racing.
+- `rejectedByProvider` counts building providers by construction (the loader
+  knows which provider it called). It is NOT derived from `Failure.source`, which
+  holds a feature id.
+
+## Critique round (2026-10-21)
+
+First critique: FAIL, 11 ranked defects. All fixed:
+
+| # | Defect | Fix | Pinned by |
+| --- | --- | --- | --- |
+| 1 | `authoritative-lod` claimed from LoD alone, silently | assumption string + `DATA_MODEL.md` | provider-cityjson parse.test |
+| 2 | DEM caveat never reached the numerical result | `prepareScene` forwards terrain quality assumptions | visibility.test + scene-load.test (analyzePoint) |
+| 3 | rejection counts derived from a feature-id prefix | per-provider attribution at the call site | scene-load.test |
+| 4 | derived height rendered as "Explicit height" | legacy `derived` tier, driven through every Record | tsc exhaustiveness + e2e legend |
+| 5 | doc said the geometry parsers were internal | doc updated for `parsePolygonRings` | — (doc) |
+| 6 | `Failure` snippet missing two fields | doc updated | — (doc) |
+| 7 | roof limitation recorded but not surfaced | inspector line + fixture ridge + e2e | e2e quality-inspector-roof + screenshot |
+| 8 | `roof:height` interpretation implied | assumption in OSM + Overture, tests updated | overture parse.test |
+| 9 | `isRoofShape` doc contradicted its list | comment fixed; OSM adds `unknown-roof` | — |
+| 10 | `waitForPaint` resolved on timeout, timer leaked | returns boolean, clears timer, harness asserts painted | e2e (all 25) |
+| 11 | stale comments / state | dq05 comment fixed, this file rewritten | — |
+
+Deviation: AGENTS.md specifies Opus as the critic. No Opus (or Sonnet) model is
+available in this environment — only `opencode/deepseek-v4.1-flash-free`,
+`beam-free`, `big-pickle` — so the critic and the investigator ran as general
+subagents. The model-policy split in AGENTS.md is therefore not literally
+enforceable here; the process (independent read-only review with file:line
+evidence, PASS|FAIL) was kept.
+
+Second round (re-verification of the fixes): FAIL on one half-fix, now closed:
+
+| # | Defect | Fix |
+| --- | --- | --- |
+| R1 | the buildings-layer colour `match` omitted the new `derived` tier, so a geometry-derived height painted fallback red while the legend called it purple | the match expression is now BUILT from `HEIGHT_QUALITY_COLORS` (same trick as `ROOF_SHAPE_NAMES`), so a tier cannot be omitted; the fixture gained a CityJSON LoD1 building and the new e2e `quality-legend-tiers` pins the legend count + inspector; screenshot inspected (purple, not red) |
+| R2 | `docs/DATA_MODEL.md`'s Phase 1 `heightQuality` table still listed 5 tiers | `derived` row added |
+| R3 | the validator's new `derived` acceptance was unpinned | added to `validate.test.ts`'s `it.each` |
+| R4 | OSM `roof:shape=unknown`, the `isRoofShape` unknown case and the OSM `roof:height` assumption were unpinned | two new tests in `provider-osm/parse.test.ts` |
+| R5 | `waitForPaint` false is pinned only by the e2e harness assertion | accepted: it is a browser-timing behaviour, so e2e is the right level. Timeout raised 2 s -> 5 s so a benign slow-tile run cannot fail a scenario |
+
+## Simplification sweep (before the critique)
+
+Removed: three drifting roof-shape whitelists (now one exhaustive map in
+data-model); ~60 duplicated lines of ring validation in `provider-overture`
+(now delegates to data-model's exported `parsePolygonRings`); `TEST_DSM_SOURCE`
+(dead; `docs/LICENSING.md` had claimed tests fetched it — corrected);
+`DemSource.nativeResolutionMetres` (0 reads); `BuildingCandidate.partOf`
+(write-only); a duplicate `DEFAULT_CROWN_RADIUS_M`; the `validateTop` alias;
+`locatePointInRing` from the geometry index; `ConflateOptions.minMergeIoU`/
+`maxMergeCentroidMetres` (no caller); a dead `indexById` map; five exports used
+only inside their own module; and formatting churn a builder introduced in
+`packages/analysis/{tsconfig,package}.json`. Two change-detector tests replaced
+with independent literals.
+
+Deliberately kept, with reasons: `LoadedScene.terrainQuality` and
+`ElevationGridLoad.quality` duplicate `terrainRef.quality` by REFERENCE (same
+immutable object, so no drift is possible; removing them would churn ~20 sites
+for no behavioural gain); the test fixture builders duplicated between
+`packages/analysis` and `validation/` (deduping needs a test-only module
+exported from a package and imported by the non-typechecked `validation/` tree);
+the dq fixtures' overlap with package-level tests (layered pins at different
+seams — verification outranks deleting cheap tests); `DataQualityIssue`'s
+`stale-source` (specified verbatim in AGENTS.md); `crownDiameterMetres`/
+`leafType` (documented world-model contract, extracted from real tags);
+`DemSource.verticalDatum`/`version` (the only channel a real DEM source can
+record a datum through, and the UI shows them).
+
+## Performance (re-measured 2026-10-21)
+
+Conflation, 2 providers of duplicate footprints on a grid (metres -> lon/lat via
+`enuToLonLat`, so the input is valid; a probe deleted afterwards):
+
+| candidates | buildings out | merges | ms |
+| --- | --- | --- | --- |
+| 200 | 100 | 100 | 50.6 |
+| 500 | 250 | 250 | 107.9 |
+| 1000 | 500 | 500 | 218.5 |
+| 2000 | 1000 | 1000 | 459.0 |
+
+Same shape as the 2026-09-13 figures (61.1 / 125.5 / 253.2 / 541.7), slightly
+faster after the sweep removed a dead index build. Still O(n^2) pair testing with
+a bounding-box reject; well inside the seconds an Overpass round trip already
+costs, so no spatial index is warranted. Conflation runs once per scene load, not
+per query, so the Phase 1 query numbers (point query 0.097 ms, daily exposure
+43.351 ms) are unaffected.
+
+## Harness fix behind the screenshot evidence
+
+`e2e/harness.ts` screenshots only AFTER `window.__opensun.waitForPaint()`
+resolves true. A MapLibre style change reaches the canvas several render frames
+after the React update that caused it (measured: the quality overlay appears on
+the 4th `render` event), so the previous run's overlay artifact showed the
+overlay OFF while the test asserted it ON. The harness now fails loudly if the
+map never paints, instead of silently producing a stale artifact.
+
+## Blockers / known risk
+
+Nothing in this list is an unaddressed defect. Each entry is either fixed, or a
+deferred feature whose absence FAILS LOUDLY (never a silently wrong answer), or a
+limitation of the data model that no code here can remove. The reason is stated
+for each.
+
+Closed this round:
+
+- **No CI / unenforced pins / `validation/` untypechecked — FIXED.** CI (which
+  did exist) now runs `typecheck`, `test`, `build` AND the whole headless e2e
+  suite, uploading `artifacts/`. Every command in that workflow is verified
+  locally at the versions CI will use; the workflow FILE itself cannot be
+  exercised here (no GitHub runner), so its YAML is validated by parse only.
+  `validation/tsconfig.json` added and
+  `tsc -p validation` wired into `npm run typecheck`; it immediately found two
+  real type errors (one in `dq09`, and it proved no package needs DOM). The pvlib
+  pin is now enforced by `validation/pvlib/pins.test.ts` plus, for the table
+  VALUES, by the 629-case numeric comparison — see
+  `docs/SCIENTIFIC_VALIDATION.md` for exactly what is and is not enforced.
+- **A package used DOM globals — FIXED.** `decodeImageBitmap`
+  (`createImageBitmap`, `OffscreenCanvas`, `Blob`) lived in `@opensun/terrain`,
+  which made the package browser-only and contradicted `ARCHITECTURE.md`'s
+  "no package may import DOM". It now lives in `apps/web/src/image-decode.ts`,
+  its only consumer. `validation/tsconfig.json` deliberately has no DOM lib, so
+  this cannot regress unnoticed.
+- **`rejectedByProvider` covered buildings only — FIXED.** DEM records are
+  attributed to the source that answered (or the first configured one).
+- **CityJSON guessed ground surface — FIXED (surfaced).** When no
+  `GroundSurface` semantics exist, the footprint quality now states that the
+  lowest-z / largest-area rule was used and that a split-level base may be
+  mis-picked. The level was already `derived`.
+- **CityJSON envelope + parts both becoming obstacles — FIXED (surfaced).**
+  Both are still emitted: dropping the parts flattens a stepped building, and
+  dropping the envelope can lose a building whose parts cover only part of it.
+  Each record now says which it is in `footprintQuality.assumptions`, and the
+  policy is documented in `docs/DATA_MODEL.md`.
+- **No `BuildingCandidate` validator — FIXED (pinned).**
+  `validation/data-quality/candidate-invariants.test.ts` runs all three real
+  parsers and asserts the contract: namespaced unique ids, closed rings, finite
+  base heights, `height.value > 0`,
+  `level === HEIGHT_METHOD_LEVEL[method]`, and that no provider ever emits
+  `fallback-constant`.
+
+Deferred features and inherent limitations:
+
+- **Live endpoints are never observed.** No route to Overpass / AWS / Overture
+  in this environment, and a suite that depends on public endpoints is neither
+  deterministic nor polite. `docs/DEVELOPMENT.md` now documents precisely what is
+  not observed and gives the hand-run `curl` commands to observe it.
+- **CityJSON in a projected CRS is rejected, not reprojected.** Needs a
+  reprojection library. The registry IS reachable here, so the blocker is not
+  availability but VERIFICATION: a wrong transform silently misplaces geometry —
+  the most expensive failure class — and there is no independent reference
+  available offline (published control points) to validate a UTM/ETRS89
+  transform against. Until one exists, `unsupported-capability` naming the CRS is
+  the safe behaviour. This is the largest remaining capability gap.
+- **Roofs are flat prisms.** The CPU engine extrudes prisms, so a pitched roof's
+  ridge does not cast its true shadow. Fixing it needs a roof-surface geometry
+  model (a real feature, not a patch); the ridge is recorded, and the inspector
+  states that shadows use the eaves.
+- **OSM `roof:height` / Overture `roof_height` datum is unstated** by both
+  schemas. The interpretation is carried as an assumption string; only a real
+  dataset can settle it.
+- **`authoritative-lod` rests on the LoD number alone.** No CityJSON document
+  states how its geometry was obtained, so the claim is an assumption string
+  rather than a verified fact. Same for the OSM/Overture tag vocabularies that
+  decide a height method.
+- **CityJSON geometry scope:** `CompositeSolid` / `MultiSolid` /
+  `GeometryInstance` are named in a failure and skipped, never guessed at.
 
 ## Resume
-- packages/solar: getSunPosition, apparentAltitude, deltaT.
-- packages/geometry: lonLatToEnu/enuToLonLat, pointInPolygon, rayVsPrism,
-  projectPrismShadow, pointInProjectedShadow; epsilons live only in epsilon.ts.
-- packages/provider-osm: parseOverpassJson, buildQuery, fetchOverpass (fetch injected).
-- packages/terrain: lonLatToTile, decodeDemTile, sampleElevation, marchTerrainHorizon,
-  loadElevationGrid, decodeImageBitmap, TERRARIUM_SOURCE.
-- packages/shadow-cpu: pointSunVisibility, projectedShadows, pointExposure.
-  (prepareScene is module-internal — un-exported in M1-FIX-C.)
-- packages/analysis: loadScene, analyzePoint, solarDayWindow, bboxAround.
-- apps/web publishes window.__opensun.collect() for Playwright, including shadowGeoJson
-  so the harness never reads React internals or tile-simplified features.
-- Deferred, recorded not built: geocoder/place search, auto-load on pan, time playback,
-  Overture, CityJSON/LoD2, WebGPU compute, irradiance/PV yield, backend, accounts.
+
+- `packages/data-model`: `quality.ts` (`ROOF_SHAPE_NAMES`/`isRoofShape`),
+  `candidate.ts` are the Phase 2 contract.
+- `packages/provider-overture`: `parseOvertureBuildings`; geometry delegates ring
+  rules to data-model's `parsePolygonRings`.
+- `packages/provider-cityjson`: `parseCityJson`. Applies `transform` scale/
+  translate; heights are the EXTENT `maxZ - minZ`; the LoD >= 2 survey claim is
+  an assumption string.
+- `packages/provider-osm`: `parseOverpassCandidates` (new) and
+  `parseOverpassJson` (unchanged Phase 1 signature) share ONE height resolver,
+  `resolveBuildingHeight` in `height.ts`.
+- `packages/terrain`: `demResolutionMetres`, `loadElevationGridWithFallback`;
+  `DemSource` carries `id`/`model`/`datasetId`/`quality`; the DEM quality
+  assumptions are the single source of the double-count caveat.
+- `packages/shadow-cpu`: `prepareScene` forwards those caveats into every
+  result's `limitations`.
+- `packages/analysis`: `conflateBuildings`, `NO_CONFLATION`, `loadScene`
+  (returns `terrainRef`, `terrainQuality`, `metrics`, `conflictCount`,
+  `rejectedByProvider`).
+- `apps/web`: the quality inspector + overlay/legend drive the NEW model where
+  present and the legacy tier otherwise.
+- `validation/data-quality/dq01..dq12` — each fixture asserts input, selected
+  result, provenance, quality and limitations/conflicts.
+- Deferred, recorded not built: WebGPU compute, surface/facade analysis, annual
+  irradiance, PV, thermal comfort, large-scale precomputation, accounts/backend,
+  generic plugin framework, full BIM/IFC, CityJSON projected-CRS reprojection.

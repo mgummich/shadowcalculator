@@ -14,4 +14,10 @@ export { sampleElevation, tileKey } from "./grid.js";
 export type { HorizonMarchOptions, TerrainHorizon } from "./horizon.js";
 export { EARTH_RADIUS_M, isSunBlockedByTerrain, marchTerrainHorizon } from "./horizon.js";
 export type { DemSource, ElevationGridLoad, LoadElevationGridRequest } from "./source.js";
-export { TERRARIUM_SOURCE, decodeImageBitmap, loadElevationGrid } from "./source.js";
+export {
+  TERRARIUM_SOURCE,
+  MAPBOX_TERRAIN_RGB_SOURCE,
+  demResolutionMetres,
+  loadElevationGrid,
+  loadElevationGridWithFallback,
+} from "./source.js";

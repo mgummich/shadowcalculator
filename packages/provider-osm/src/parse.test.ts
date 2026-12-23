@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseLengthMetres } from "./length.js";
-import { parseOverpassJson } from "./parse.js";
+import { parseOverpassCandidates, parseOverpassJson } from "./parse.js";
 
 // Hand-written Overpass fixtures. No network anywhere in this file.
 const node = (id: number, lon: number, lat: number, tags?: Record<string, string>) => ({
@@ -408,5 +408,136 @@ describe("vegetation", () => {
     });
     expect(r.ok && r.value.vegetation).toHaveLength(0);
     expect(r.ok && r.value.failures[0]?.detail).toContain("tall");
+  });
+});
+
+// --- Phase 2: candidates ----------------------------------------------------
+
+const parseCandidates = (tags: Record<string, string>, options = {}) => {
+  const r = parseOverpassCandidates({ elements: [...squareNodes, squareWay(tags)] }, options);
+  if (!r.ok) throw new Error(r.failure.detail);
+  return r.value;
+};
+
+describe("parseOverpassCandidates: building height method", () => {
+  it("explicit height tag -> explicit-tag, level explicit, no height issue", () => {
+    const c = parseCandidates({ building: "house", height: "12" }).candidates[0];
+    expect(c?.height?.value).toBe(12);
+    expect(c?.height?.method).toBe("explicit-tag");
+    expect(c?.height?.quality.level).toBe("explicit");
+    expect(c?.height?.quality.issues).toEqual([]);
+  });
+
+  it("building:levels=4 -> 12 m, method levels, level derived, assumption names 3 m/storey", () => {
+    const c = parseCandidates({ building: "yes", "building:levels": "4" }).candidates[0];
+    expect(c?.height?.value).toBe(12);
+    expect(c?.height?.method).toBe("levels");
+    expect(c?.height?.quality.level).toBe("derived");
+    expect(c?.height?.quality.assumptions[0]).toContain("3 m per storey");
+    expect(c?.height?.quality.assumptions[0]).toContain("building:levels=4");
+  });
+
+  it("no height info at all -> candidate height absent; the legacy wrapper still defaults to 8 m", () => {
+    const cand = parseCandidates({ building: "yes" }).candidates[0];
+    expect(cand?.height).toBeUndefined();
+
+    const legacy = parseBuilding({ building: "yes" }).buildings[0];
+    expect(legacy?.roofHeight).toBe(8);
+    expect(legacy?.heightQuality).toBe("default");
+  });
+
+  it("building type inference -> type-inference, issue inferred-height", () => {
+    const c = parseCandidates({ building: "church" }).candidates[0];
+    expect(c?.height?.value).toBe(15);
+    expect(c?.height?.method).toBe("type-inference");
+    expect(c?.height?.quality.level).toBe("inferred");
+    expect(c?.height?.quality.issues).toContain("inferred-height");
+  });
+
+  it("roof:shape=gabled -> explicit roof shape", () => {
+    const c = parseCandidates({ building: "yes", height: "9", "roof:shape": "gabled" }).candidates[0];
+    expect(c?.roof?.shape).toBe("gabled");
+    expect(c?.roof?.quality.level).toBe("explicit");
+  });
+
+  it("roof:shape=unknown is kept as unknown, and carries the unknown-roof issue", () => {
+    // "unknown" is a name in RoofShape, so it survives the whitelist as itself rather
+    // than becoming "other" — and a roof whose shape is unknown is a limitation.
+    const c = parseCandidates({ building: "yes", height: "9", "roof:shape": "unknown" }).candidates[0];
+    expect(c?.roof?.shape).toBe("unknown");
+    expect(c?.roof?.quality.issues).toContain("unknown-roof");
+
+    // A tag naming no shape in the union is a real but uncatalogued shape, not "unknown".
+    const weird = parseCandidates({ building: "yes", height: "9", "roof:shape": "sawtooth" }).candidates[0];
+    expect(weird?.roof?.shape).toBe("other");
+    expect(weird?.roof?.quality.issues).toEqual([]);
+  });
+
+  it("roof:height is read as an absolute ridge elevation, and says so", () => {
+    // Above the building: recorded, with the interpretation stated as an assumption.
+    const above = parseCandidates({ building: "yes", height: "9", "roof:shape": "gabled", "roof:height": "12" }).candidates[0];
+    expect(above?.roof?.ridgeHeight).toBe(12);
+    expect(above?.roof?.quality.assumptions.some((a) => a.includes("absolute ridge elevation"))).toBe(true);
+
+    // At or below the building height: fits neither reading of the tag, so no number is
+    // invented and no assumption is needed.
+    const below = parseCandidates({ building: "yes", height: "9", "roof:shape": "flat", "roof:height": "4" }).candidates[0];
+    expect(below?.roof?.ridgeHeight).toBeUndefined();
+    expect(below?.roof?.quality.assumptions).toEqual([]);
+  });
+
+  it("building:part=yes -> isPart", () => {
+    const c = parseCandidates({ "building:part": "yes", height: "9" }).candidates[0];
+    expect(c?.isPart).toBe(true);
+  });
+
+  it("a malformed record yields one failure and does not abort the candidate batch", () => {
+    const elements = [
+      ...squareNodes,
+      squareWay({ building: "house", height: "about 12" }),
+    ];
+    const r = parseOverpassCandidates({ elements });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.candidates).toHaveLength(0);
+    expect(r.value.failures).toHaveLength(1);
+    expect(r.value.failures[0]?.detail).toContain("about 12");
+  });
+});
+
+describe("parseOverpassCandidates: vegetation quality/provenance", () => {
+  it("explicit height + diameter_crown + needleleaved leaf_type populate all three fields", () => {
+    const r = parseOverpassCandidates({
+      elements: [
+        node(1, 10, 50, { natural: "tree", height: "18", diameter_crown: "10", leaf_type: "needleleaved" }),
+      ],
+    });
+    if (!r.ok) throw new Error(r.failure.detail);
+    const v = r.value.vegetation[0];
+    expect(v?.kind).toBe("tree");
+    expect(v?.crownDiameterMetres).toBe(10);
+    expect(v?.leafType).toBe("needleleaved");
+    expect(v?.quality?.height.level).toBe("explicit");
+    expect(v?.quality?.geometry.level).toBe("derived");
+    expect(v?.quality?.geometry.assumptions[0]).toContain("radius 5 m");
+    expect(v?.quality?.geometry.assumptions[0]).toContain("diameter_crown");
+  });
+
+  it("bare natural=tree defaults height with incomplete-vegetation, transmission always approximate", () => {
+    const r = parseOverpassCandidates({ elements: [node(1, 0, 0, { natural: "tree" })] });
+    if (!r.ok) throw new Error(r.failure.detail);
+    const v = r.value.vegetation[0];
+    expect(v?.quality?.height.level).toBe("default");
+    expect(v?.quality?.height.issues).toContain("incomplete-vegetation");
+    expect(v?.quality?.transmission.level).toBe("inferred");
+    expect(v?.quality?.transmission.issues).toContain("approximate-transmission");
+  });
+
+  it("also emits the same quality/kind fields through the legacy parseOverpassJson entry point", () => {
+    const r = parseOverpassJson({ elements: [node(1, 0, 0, { natural: "tree" })] });
+    if (!r.ok) throw new Error(r.failure.detail);
+    const v = r.value.vegetation[0];
+    expect(v?.kind).toBe("tree");
+    expect(v?.quality?.transmission.issues).toContain("approximate-transmission");
   });
 });

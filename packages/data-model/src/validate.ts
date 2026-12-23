@@ -7,14 +7,19 @@ import {
   type BuildingObstacle,
   type Geometry,
   type HeightQuality,
+  type LeafType,
   type MultiPolygon,
   type Point,
   type Polygon,
   type Position,
   type Result,
   type Source,
+  type VegetationKind,
   type VegetationObstacle,
 } from "./types.js";
+
+const VEGETATION_KINDS: readonly VegetationKind[] = ["tree", "tree_row", "hedge", "wood"];
+const LEAF_TYPES: readonly LeafType[] = ["broadleaved", "needleleaved", "mixed", "unknown"];
 
 const bad = <T>(detail: string): Result<T> => err({ kind: "malformed-input", detail });
 
@@ -30,7 +35,7 @@ const str = (v: unknown): string | undefined => {
   return t.length > 0 ? t : undefined;
 };
 
-const HEIGHT_QUALITIES: readonly string[] = ["surveyed", "explicit", "levels", "inferred", "default"];
+const HEIGHT_QUALITIES: readonly string[] = ["surveyed", "explicit", "derived", "levels", "inferred", "default"];
 
 function parsePosition(v: unknown, at: string): Result<Position> {
   if (!Array.isArray(v) || v.length < 2 || v.length > 3) return bad(`${at}: position must have 2 or 3 numbers`);
@@ -73,7 +78,13 @@ function parseRing(v: unknown, at: string): Result<Position[]> {
   return ok(ring);
 }
 
-function parsePolygonRings(v: unknown, at: string): Result<Position[][]> {
+/**
+ * Ring validation for a polygon's coordinate array: every position 2 or 3
+ * finite numbers in range, every ring closed with >= 3 distinct positions.
+ * Exported because a provider parsing a GeoJSON-shaped geometry (Overture)
+ * must apply the SAME rules as this boundary rather than a second copy of them.
+ */
+export function parsePolygonRings(v: unknown, at: string): Result<Position[][]> {
   if (!Array.isArray(v) || v.length === 0) return bad(`${at}: polygon needs at least one ring`);
   const rings: Position[][] = [];
   for (let i = 0; i < v.length; i++) {
@@ -199,6 +210,28 @@ export function parseVegetationObstacle(input: unknown): Result<VegetationObstac
   const source = parseSource(input["source"], `vegetation[${id}].source`);
   if (!source.ok) return source;
 
+  // Phase 2 descriptive fields. `kind` and `leafType` are closed enums and
+  // `crownDiameterMetres` comes straight off an OSM tag, so all three are
+  // checked here rather than merged onto the trusted result afterwards — the
+  // boundary validator is the only place provider data is checked (AGENTS.md).
+  const rawKind = input["kind"];
+  if (rawKind !== undefined && !VEGETATION_KINDS.includes(rawKind as VegetationKind))
+    return bad(`vegetation[${id}].kind: unknown value ${JSON.stringify(rawKind)}`);
+  const rawLeafType = input["leafType"];
+  if (rawLeafType !== undefined && !LEAF_TYPES.includes(rawLeafType as LeafType))
+    return bad(`vegetation[${id}].leafType: unknown value ${JSON.stringify(rawLeafType)}`);
+  const rawCrown = input["crownDiameterMetres"];
+  let crownDiameterMetres: number | undefined;
+  if (rawCrown !== undefined) {
+    const crown = num(rawCrown);
+    if (crown === undefined || crown <= 0)
+      return bad(`vegetation[${id}].crownDiameterMetres: must be a positive finite number`);
+    crownDiameterMetres = crown;
+  }
+  // `quality` is assembled in typed provider code from values already checked
+  // above, never parsed from external JSON, so it is passed through unchecked.
+  const quality = input["quality"] as VegetationObstacle["quality"];
+
   const base = {
     id,
     geometry: geometry.value,
@@ -206,6 +239,10 @@ export function parseVegetationObstacle(input: unknown): Result<VegetationObstac
     topHeight,
     transmission: { direct },
     source: source.value,
+    ...(rawKind === undefined ? {} : { kind: rawKind as VegetationKind }),
+    ...(crownDiameterMetres === undefined ? {} : { crownDiameterMetres }),
+    ...(rawLeafType === undefined ? {} : { leafType: rawLeafType as LeafType }),
+    ...(quality === undefined ? {} : { quality }),
   };
 
   const rawPhenology = input["phenology"];

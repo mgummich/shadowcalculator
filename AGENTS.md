@@ -2,10 +2,6 @@
 
 ## Priority
 
-Build OpenSun with the smallest correct, scientifically valid, deterministic, verified changes.
-
-Priority:
-
 ```text
 correctness
 → scientific validity
@@ -16,76 +12,34 @@ correctness
 → maintainability
 → measured performance
 → visual quality
-→ minimal code/dependencies/context
+→ minimal code/dependencies
 ```
 
-Do not add speculative architecture or future-proofing without a current need.
+Smallest correct change wins. No speculative architecture. Every abstraction must remove more complexity than it adds.
 
-Every abstraction must remove more complexity than it introduces.
+## Models — Hard Rules
 
-## Claude Models — Hard Rules
-
-### Sonnet
-
-**Sonnet performs ALL repository work.**
-
-Includes:
-
-* search/investigation;
-* implementation/refactors;
-* tests;
-* build/typecheck/lint;
-* runtime/browser checks;
-* screenshots;
-* profiling;
-* provider/data work;
-* dependency/license analysis;
-* docs;
-* integration;
-* `STATE.md`;
-* git/diff work.
+**Sonnet does all repository work:** inspect/search, code, refactor, tests, build/typecheck/lint, runtime/browser checks, screenshots, profiling, provider/data work, dependency/license work, docs, integration, git/diff, `STATE.md`.
 
 Use lowest sufficient effort:
 
 ```text
-LOW    narrow search/edit/docs/local tests
-MEDIUM multi-file work/providers/geometry/integration
-HIGH   architecture/science/GPU/hard bugs/cross-system work
+LOW    narrow/local work
+MEDIUM multi-file/provider/geometry/integration
+HIGH   architecture/science/GPU/hard bugs/cross-system
 ```
 
 Escalation:
 
 ```text
-Sonnet LOW
-→ Sonnet MEDIUM
-→ Sonnet HIGH
-→ Opus critique if needed
-→ Sonnet implements
+Sonnet LOW → MEDIUM → HIGH → Opus critique if needed → Sonnet implements
 ```
 
-### Opus
+**Opus = critique/reasoning only:** architecture, scientific/numerical review, simplification, ownership, CPU/GPU parity, complex diffs, high-risk/final review.
 
-**Opus is critique/reasoning only.**
+Opus never edits files, implements, acts as builder, or performs routine repo work.
 
-Use for:
-
-* architecture critique;
-* scientific/numerical critique;
-* difficult simplification decisions;
-* state/data ownership review;
-* CPU/GPU parity review;
-* complex diff review;
-* high-risk failure review;
-* final milestone review.
-
-Opus must never:
-
-* edit files;
-* write implementation;
-* act as builder;
-* perform routine repository work.
-
-Opus returns only:
+Opus output:
 
 ```text
 PASS | FAIL
@@ -93,50 +47,17 @@ ranked defects
 concise rationale
 ```
 
-Sonnet implements valid findings.
+**Never use Fable.**
 
-### Fable
+## Caveman
 
-**Never use Fable. No exceptions.**
+Caveman stays ON for root, all subagents, handoffs, `STATE.md`, and reports.
 
-## Caveman — Hard Rule
+Compress communication, not rigor. Keep code, commands, paths, errors, numbers, tolerances, APIs, test results, and license text exact.
 
-**Caveman stays ON for the entire run and all agents.**
+## Subagents
 
-Applies to:
-
-* root agent;
-* investigators;
-* builders;
-* integrator;
-* critics;
-* handoffs;
-* `STATE.md`;
-* status/report output.
-
-Compress communication, not reasoning quality.
-
-Never reduce scientific rigor, verification depth, tests, critique quality, or numerical precision to save tokens.
-
-Keep exact:
-
-* code;
-* commands;
-* paths;
-* errors;
-* numbers;
-* tolerances;
-* API names;
-* test results;
-* license text.
-
-Prefer facts over narration.
-
-## Subagents — Hard Rule
-
-Use subagents whenever work can be safely separated.
-
-Roles:
+Use subagents for safely separable work.
 
 ```text
 INVESTIGATOR = Sonnet
@@ -145,317 +66,326 @@ INTEGRATOR   = Sonnet
 CRITIC       = Opus
 ```
 
-Root agent should orchestrate/integrate rather than hoard parallel work.
-
 Rules:
 
-* no overlapping write ownership;
+* root orchestrates/integrates;
+* no overlapping writes;
 * builders own isolated files/folders;
-* shared/core files belong to Integrator;
+* Integrator owns shared/core files + `STATE.md`;
 * record ownership before fan-out;
-* parallelize genuinely independent work;
-* avoid ceremonial micro-agents;
-* every agent needs a concrete deliverable.
+* parallelize independent work;
+* no ceremonial micro-agents;
+* one concrete deliverable per agent.
 
-Typical fan-out:
-
-```text
-solar
-terrain
-OSM/provider work
-verification
-UI
-licensing
-performance
-scientific validation
-```
-
-## Architecture / Science Invariants
-
-Science flows one way:
+## Science / Architecture
 
 ```text
 provider data
-→ validation
+→ validate
 → normalized world model
 → analysis
 → rendering/UI
 ```
 
-Never derive scientific truth from:
-
-* rendered pixels;
-* camera visibility;
-* React/UI state;
-* visual approximations.
+Never derive scientific truth from pixels, camera visibility, React/UI state, or visual approximations.
 
 Use one authoritative normalized world model.
 
-Internals:
-
 ```text
-distance    metres
-angles      radians
-time        UTC
-geo API     WGS84
-geometry    local metric / ENU
+distance  metres
+angles    radians
+time      UTC
+geo API   WGS84
+geometry  local metric / ENU
 ```
 
-CPU is the deterministic scientific reference.
+CPU = deterministic scientific reference.
 
-GPU is acceleration only.
+GPU = acceleration only; validate against CPU within documented tolerance; CPU fallback remains functional.
 
-GPU must be validated against CPU within documented tolerances.
+Terrain is a scientific occluder.
 
-CPU fallback remains functional.
+Keep provenance/quality visible. Never present inferred geometry as surveyed.
 
-Terrain is a scientific occluder, not decoration.
+## Engineering Scope
 
-Data provenance/quality must remain visible.
-
-Never present inferred geometry as surveyed.
-
-## Engineering Rules
-
-Think narrowly. Change narrowly. Verify aggressively.
-
-Before adding code:
-
-1. search existing functionality;
-2. inspect callers;
-3. inspect relevant tests;
-4. understand current contract;
-5. implement smallest useful change;
-6. delete obsolete code;
-7. verify;
-8. inspect diff;
-9. simplify again.
-
-Prefer:
+For implementation/refactoring:
 
 ```text
-function
-plain object
-small cohesive module
-discriminated union
-direct dependency
+search
+→ inspect callers/tests
+→ understand contract
+→ smallest useful change
+→ delete obsolete code
+→ inspect diff
+→ simplify
 ```
 
-Avoid without concrete need:
+Prefer functions, plain objects, cohesive modules, discriminated unions, direct dependencies.
 
-```text
-manager
-service
-factory
-registry
-container
-generic plugin system
-DI framework
-catch-all utility module
-```
+Avoid without need: managers, services, factories, registries, containers, plugin frameworks, DI, generic wrappers.
 
-No `utils.ts`, `helpers.ts`, `common.ts`, or `misc.ts` dumping grounds.
+No catch-all `utils.ts`, `helpers.ts`, `common.ts`, or `misc.ts`.
 
 Keep helpers local until genuine reuse exists.
 
-Not all duplication deserves abstraction.
+Do not refactor unrelated code. Update internal callers instead of preserving obsolete internal APIs.
 
 ## State
 
-Every mutable value needs one obvious owner.
-
-Prefer:
+One owner per mutable value.
 
 ```text
-authoritative state
-→ derived values
-→ rendering
+authoritative state → derived values → rendering
 ```
 
-Avoid duplicate mutable representations and synchronization code.
+Avoid duplicate mutable state/synchronization. Cache derived state only with measured benefit.
 
-Derived values stay derived unless measured performance justifies caching.
+## Validation Ownership
 
-## Validation / Errors
+Validate where untrusted/provider-specific data first enters.
 
-Validate at trust boundaries:
-
-* OSM/Overpass;
-* DEM;
-* Overture;
-* CityJSON;
-* GeoJSON/imports;
-* URL/user input;
-* persisted data;
-* worker messages;
-* external APIs.
-
-After validation, avoid repeating identical checks internally.
-
-Never silently swallow failures.
-
-Classify intentionally:
+Boundary owner handles:
 
 ```text
-recoverable
+schema/shape
+parsing
+unit normalization
+range checks
+malformed-record rejection
+conversion to trusted OpenSun types
+```
+
+Typical ownership:
+
+```text
+provider-osm       OSM/Overpass
+provider-dem       DEM/tile data
+provider-overture  Overture
+provider-cityjson  CityJSON
+import layer       user files/GeoJSON
+router             URL/query input
+persistence        stored data
+worker boundary    worker messages
+```
+
+After normalization, do not revalidate the same external contract.
+
+Core modules own internal invariants, not provider validation.
+
+## Errors
+
+Errors = failure to perform an operation correctly.
+
+```text
 malformed external input
-transient provider failure
+provider/network failure
 unsupported capability
-scientific/data limitation
-internal invariant failure
+parse/decode failure
+internal invariant violation
 programming error
 ```
 
-Never fabricate geometry/results as fallback.
+Flow:
 
-WebGPU failure → CPU fallback where supported.
+```text
+detect
+→ classify once
+→ local cleanup
+→ propagate structured error
+→ recover at nearest contextual owner
+→ surface if user-relevant
+```
 
-Impossible internal state → fail clearly.
+Never silently swallow, fabricate results, force low-level UI messaging, or make UI parse provider-specific failures.
+
+Examples:
+
+```text
+bad OSM feature
+→ reject/skip feature
+→ structured issue
+→ valid features continue
+
+provider timeout
+→ transient error
+→ orchestration retry/fallback
+→ degraded UI state
+
+WebGPU failure
+→ GPU error
+→ CPU fallback
+
+invalid normalized obstacle
+→ invariant failure
+→ fail clearly
+```
+
+Use domain-specific error types only when callers need distinct behavior. No generic error framework.
+
+## Data Quality
+
+Low-quality but usable data is not an error.
+
+```ts
+type DataQualityLevel =
+  | "authoritative"
+  | "explicit"
+  | "derived"
+  | "inferred"
+  | "default"
+  | "unknown";
+
+type DataQualityIssue =
+  | "missing-height"
+  | "inferred-height"
+  | "default-height"
+  | "coarse-terrain"
+  | "unknown-roof"
+  | "incomplete-vegetation"
+  | "stale-source"
+  | "provider-conflict"
+  | "approximate-transmission";
+
+interface DataSourceRef {
+  provider: string;
+  sourceId?: string;
+  dataset?: string;
+  version?: string;
+}
+
+interface DataQualityResult {
+  level: DataQualityLevel;
+  issues: DataQualityIssue[];
+  sources: DataSourceRef[];
+  assumptions: string[];
+}
+```
+
+Attach quality at the smallest meaningful level.
+
+```ts
+interface HeightResult {
+  value: number;
+  quality: DataQualityResult;
+}
+
+interface BuildingQuality {
+  footprint: DataQualityResult;
+  height: DataQualityResult;
+  roof?: DataQualityResult;
+}
+```
+
+Do not collapse independent quality dimensions into one score without need.
+
+```text
+valid but uncertain data
+→ normalize
+→ attach quality/provenance/assumptions
+→ continue
+→ expose relevant limitations
+```
+
+Never hide uncertainty, upgrade inferred data to authoritative, silently average conflicts, or treat `issues.length > 0` as failure.
+
+If quality prevents a trustworthy result:
+
+```ts
+type AnalysisResult<T> =
+  | { status: "ok"; value: T; quality: DataQualityResult }
+  | { status: "limited"; value?: T; quality: DataQualityResult; reason: string };
+```
+
+`limited` is not an exception. Operational failures remain errors.
 
 ## Performance
 
-Measure before optimizing.
+Measure first.
 
-Do not add without demonstrated need:
+Do not add cache/index/worker/memoization/pool/batching/incremental invalidation/GPU compute without demonstrated need.
 
-* cache;
-* spatial index;
-* worker;
-* memoization;
-* object pool;
-* batching;
-* incremental invalidation;
-* GPU compute.
-
-Prefer simpler algorithms over clever machinery.
-
-Never claim performance improvement without measurement.
+Prefer simpler algorithms. Never claim gains without measurement.
 
 ## Dependencies / Licensing
 
-Every dependency is permanent cost.
-
-Before adding one, check:
-
-1. existing code;
-2. platform APIs;
-3. complexity avoided;
-4. maintenance;
-5. bundle/runtime cost;
-6. license;
-7. dependency tree.
+Before adding a dependency, check existing code, platform APIs, complexity avoided, maintenance, runtime/bundle cost, license, dependency tree.
 
 OpenSun original code: Apache-2.0 unless canonical docs say otherwise.
-
-Rules:
 
 ```text
 SunLife MIT        reuse/adapt with attribution
 pvlib BSD          validation/reference allowed
-SOLWEIG/UMEP GPL   never copy implementation into Apache core
+SOLWEIG/UMEP GPL   no implementation copied into Apache core
 unlicensed code    reference only; never copy
 ```
 
-Software and geodata licensing are separate.
-
-When licensing is unclear, do not copy implementation.
+Software and geodata licensing are separate. Unclear license → do not copy.
 
 ## Verification
 
 `IMPLEMENTED != VERIFIED`.
 
-Visual claim requires runtime/screenshot evidence.
-
-Scientific claim requires numerical/reference evidence.
-
-Performance claim requires measurements.
-
-After each coherent change:
+Choose the smallest sufficient gate:
 
 ```text
-targeted tests
-typecheck
-lint if relevant
-runtime check if relevant
-screenshot if visual
-reference comparison if scientific
-diff inspection
-API-surface inspection
-dead-reference check
+local       → targeted tests/checks
+subsystem   → subsystem suite + relevant runtime/reference checks
+integration → integrated checks + relevant E2E
+milestone   → full verification + Opus HIGH final critique
 ```
+
+Required evidence depends on what changed:
+
+```text
+logic/general  → tests/checks
+visual/UI      → runtime + screenshot
+scientific     → numerical/reference comparison
+performance    → measurement
+browser/E2E    → Playwright CLI
+```
+
+For mixed changes, satisfy each applicable evidence type once.
+
+Browser verification is CLI-first. Use targeted files/projects/`--grep`, headless Chromium, concise reporters, and CLI-generated screenshots/traces.
+
+During iteration, run targeted Playwright tests; inspect generated artifacts only when needed. Avoid UI mode, headed/manual browsing, verbose traces, and full E2E unless required for diagnosis.
+
+Run broader/full E2E only when the gate requires it or broad changes justify it.
+
+Never substitute unrelated unit tests for required runtime/scientific/browser evidence.
 
 Never claim verification without command/result evidence.
 
-## Context / Token Discipline
+## Context
 
-Normal task context should be roughly:
+Read only what the task requires:
 
 ```text
 AGENTS.md
-STATE.md relevant excerpt
-relevant canonical doc excerpt
+relevant STATE.md excerpt
+relevant canonical docs
 relevant source
 relevant tests
 ```
 
-Prefer:
+Prefer targeted search, symbol/call-site lookup, excerpts, diffs, targeted tests.
 
-```text
-search > broad reading
-symbol lookup > full file
-call-site search > guessing
-excerpt > full docs
-diff > rereading edited files
-targeted tests > full suite during iteration
-canonical docs > repeated explanation
-```
+Do not load the whole repo/docs by default or rely on conversation history.
 
-Do not:
-
-* load entire repo by default;
-* send whole docs to subagents;
-* repeat architecture in prompts;
-* retain verbose temporary reports;
-* summarize obvious code;
-* invent token usage;
-* rely on conversation history.
-
-Subagent prompt contains only:
-
-```text
-ID
-goal
-role/model/effort
-owned files
-minimum context
-contract
-verification command
-required output format
-```
+Subagents receive only task-relevant context.
 
 ## Durable Memory
 
-`AGENTS.md` = permanent rules only.
+`AGENTS.md` = permanent rules.
 
 `STATE.md` = authoritative execution state.
 
 Conversation history is disposable.
 
-`STATE.md` should contain only:
+`STATE.md` contains only: phase/wave, IDs/status, ownership, baseline, verification, scientific validation, performance, blockers, durable decisions, next action, minimal resume context.
 
-* phase/wave;
-* IDs/status;
-* ownership;
-* baseline;
-* verification evidence;
-* scientific validation;
-* performance facts;
-* blockers;
-* durable decisions;
-* exact next action;
-* minimal resume context.
-
-No chain-of-thought or session diary.
+No chain-of-thought/session diary.
 
 ## Canonical Docs
 
@@ -463,68 +393,46 @@ No chain-of-thought or session diary.
 AGENTS.md                     permanent rules
 STATE.md                      execution state
 docs/ARCHITECTURE.md          boundaries/invariants
-docs/DATA_MODEL.md            normalized world model
+docs/DATA_MODEL.md            world model
 docs/SCIENTIFIC_VALIDATION.md tolerances/reference methods
-docs/LICENSING.md             software/data licenses
+docs/LICENSING.md             licenses/data obligations
 docs/DEVELOPMENT.md           commands/workflow
-README.md                     concise intro/navigation
+README.md                     intro/navigation
 source + tests                implementation truth
 ```
 
-Do not duplicate canonical rules across docs.
+Do not duplicate canonical rules.
 
 ## Workflow
 
 ```text
 read AGENTS.md + STATE.md
-→ inspect minimal context
+→ inspect
 → investigate
-→ fan out independent work
-→ implement minimally
-→ verify immediately
-→ critic where warranted
+→ fan out
+→ implement
+→ verify
+→ critic if warranted
 → integrate
 → simplify
 → update STATE.md
-→ context reset
 ```
 
-For substantial work:
+Substantial work:
 
 ```text
 Sonnet investigators
 → Sonnet builders
-→ narrow verification
-→ Opus critique where warranted
+→ Opus critique if warranted
 → Sonnet fixes
 → Sonnet Integrator
-→ integrated verification
 ```
 
-Major milestone:
-
-```text
-Sonnet Integrator
-→ full verification
-→ Opus HIGH final critique
-→ Sonnet fixes
-→ repeat until PASS or proven external blocker
-```
+Milestone completion requires the milestone verification gate defined above.
 
 ## Final Simplification
 
-Before milestone completion, search for and remove:
-
-* temporary wrappers;
-* compatibility shims;
-* unused exports/imports;
-* duplicate helpers;
-* speculative interfaces;
-* stale TODOs;
-* empty modules;
-* abandoned optimization machinery;
-* builder workarounds;
-* obsolete docs.
+Before milestone completion remove temporary wrappers, compatibility shims, dead imports/exports, duplicate helpers, speculative interfaces, stale TODOs, empty modules, abandoned optimization machinery, builder workarounds, obsolete docs.
 
 Moving complexity between files is not simplification.
 
@@ -540,5 +448,3 @@ verification/results
 critic result if applicable
 remaining known risk
 ```
-
-Keep it concise.
