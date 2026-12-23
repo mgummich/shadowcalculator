@@ -67,6 +67,17 @@ export type Diagnostics = {
    * global instead of reaching into MapLibre/React internals — see e2e/harness.ts.
    */
   shadowGeoJson: unknown;
+  /**
+   * Quality/provenance surfaced for e2e, without reading React internals (H-UI deliverable 5).
+   * `selectedQuality` is null when no building is selected in the inspector panel.
+   */
+  quality: {
+    selectedQuality: unknown;
+    terrainModel: string | null;
+    terrainResolutionMetres: number | null;
+    conflictCount: number | null;
+    overlayOn: boolean;
+  };
   reasons: Record<string, string>;
 };
 
@@ -119,6 +130,12 @@ type Source = {
   renderedFeatureCount: () => number | null;
   camera: () => { lat: number; lon: number; zoom: number } | null;
   sampleFrames: (durationMs: number) => Promise<FrameSample | null>;
+  /**
+   * Resolves `true` once the map has painted a frame reflecting every style change queued so
+   * far, `false` if it never went idle before the timeout. e2e calls this between a UI action
+   * and its screenshot — see app.tsx `waitForPaint`.
+   */
+  waitForPaint: () => Promise<boolean>;
   sun: SunPosition | null;
   obstacleCount: number | null;
   terrainStatus: string | null;
@@ -127,6 +144,14 @@ type Source = {
   analysis: unknown;
   /** The raw GeoJSON handed to MapLibre's shadow source, or null. See `Diagnostics.shadowGeoJson`. */
   shadowGeoJson: () => Promise<unknown>;
+  /** See `Diagnostics.quality`. */
+  quality: {
+    selectedQuality: unknown;
+    terrainModel: string | null;
+    terrainResolutionMetres: number | null;
+    conflictCount: number | null;
+    overlayOn: boolean;
+  };
 };
 
 let source: Source | null = null;
@@ -137,6 +162,8 @@ export function publishDiagnostics(next: Source): void {
 
 export type OpenSunGlobal = {
   collect: (frameSampleMs?: number) => Promise<Diagnostics>;
+  /** See `Source.waitForPaint`. */
+  waitForPaint: () => Promise<boolean>;
 };
 
 declare global {
@@ -182,7 +209,15 @@ window.__opensun = {
       queryTimingsMs: s?.queryTimingsMs ?? {},
       analysis: s?.analysis ?? null,
       shadowGeoJson,
+      quality: s?.quality ?? {
+        selectedQuality: null,
+        terrainModel: null,
+        terrainResolutionMetres: null,
+        conflictCount: null,
+        overlayOn: false,
+      },
       reasons,
     };
   },
+  waitForPaint: async () => (source === null ? false : await source.waitForPaint()),
 };

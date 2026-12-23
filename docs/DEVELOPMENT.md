@@ -6,9 +6,13 @@
 | --- | --- |
 | Install | `npm install` (once: `npx playwright install chromium`) |
 | Dev server | `npm run dev` → http://127.0.0.1:5173 |
-| Typecheck | `npm run typecheck` (covers packages, `apps/web` and `e2e/`) |
+| Typecheck | `npm run typecheck` (covers packages, `apps/web`, `e2e/` and `validation/`) |
 | Unit tests | `npm test` |
 | E2E / verification | `npm run test:e2e` |
+
+CI (`.github/workflows/pages.yml`) runs `typecheck`, `test`, `build` and then the
+whole e2e suite headless, uploading `artifacts/` (screenshots + diagnostics) for
+every run. All four are gates: none of them is optional locally either.
 
 `@playwright/test` is a devDependency of `apps/web`; npm workspaces hoists it, so
 `npm run test:e2e` works from the repo root where `playwright.config.ts` lives.
@@ -17,6 +21,31 @@ The Playwright `webServer` builds the app and serves the production bundle on
 `http://127.0.0.1:4173`. It does **not** reuse a server it did not start, so a
 stale `vite preview` can never be tested by accident. Set
 `OPENSUN_E2E_REUSE_SERVER=1` to opt into reuse while iterating locally.
+
+## What the suite does NOT observe
+
+Real Overpass, AWS Terrain Tiles, Overture and CityJSON endpoints are never hit
+by `npm test` or `npm run test:e2e`. Every provider is exercised against
+fixtures — including the failure modes, which drive `loadScene` with aborted
+routes — so the live network contract is verified by construction, not by
+observation. That is a deliberate trade (a suite that depends on public endpoints
+is neither deterministic nor polite), and it has one consequence worth knowing:
+a change in a provider's real response shape would be caught by a user before it
+is caught here.
+
+To observe the contracts by hand, from a machine with a route:
+
+```sh
+# Overpass: the raw response the OSM parser is fed
+curl -sS --data 'data=[out:json];way[building](48.1370,11.5748,48.1375,11.5765);out+geom;' \
+  https://overpass-api.de/api/interpreter | head -c 400
+
+# Terrain: one Terrarium tile (PNG bytes, decoded by the app's image adapter)
+curl -sS -o /tmp/tile.png https://s3.amazonaws.com/elevation-tiles-prod/terrarium/11/1088/726.png
+```
+
+Overture arrives as bulk GeoParquet, not an API, and a CityJSON document is
+supplied by the user, so neither has an endpoint to probe.
 
 ## URL parameter contract
 
@@ -54,6 +83,13 @@ A run **fails** on any console error, uncaught page error, `window.onerror` even
 or unhandled rejection — in any scenario. `boot` additionally fails if nothing was
 actually drawn (see `renderedFeatureCount`); `map.loaded` alone is not evidence of
 pixels, since a style with every layer stripped still loads cleanly.
+
+The screenshot is taken only after `window.__opensun.waitForPaint()` resolves, i.e.
+after the map has painted a frame reflecting the scenario's action. A MapLibre style
+change reaches the canvas several render frames after the React update that caused it
+(measured: 4 `render` events for the quality-overlay toggle), so a screenshot taken
+immediately after an action would capture the state *before* it — an artifact that
+contradicts the feature it is meant to evidence.
 
 Screenshot determinism: Chromium is launched with `--lang=en-GB` and
 `timezoneId: "UTC"`. `locale` alone does *not* pin how Chromium renders

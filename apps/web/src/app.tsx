@@ -13,9 +13,15 @@ import {
   type SunAngles,
 } from "@opensun/analysis";
 import { projectedShadows } from "@opensun/shadow-cpu";
-import { decodeImageBitmap } from "@opensun/terrain";
-import type { Failure, HeightQuality } from "@opensun/data-model";
-import { buildingsToGeoJson, shadowsToGeoJson, type ShadowSkippedCount } from "./map-geojson";
+import type { BuildingObstacle, DataQualityResult, DataSourceRef, Failure, HeightQuality } from "@opensun/data-model";
+import {
+  buildingsQualityToGeoJson,
+  buildingsToGeoJson,
+  QUALITY_CLASS_LABEL,
+  shadowsToGeoJson,
+  type QualityClass,
+  type ShadowSkippedCount,
+} from "./map-geojson";
 import { verifyScene, VERIFY_SCENE_IDS } from "./verify-scenes";
 import {
   intervalStats,
@@ -25,6 +31,7 @@ import {
   type FrameSample,
   type SunPosition,
 } from "./diagnostics";
+import { decodeImageBitmap } from "./image-decode";
 
 /**
  * MapLibre demo tiles: vector basemap, no API key, no sign-up.
@@ -77,6 +84,7 @@ const RAD_TO_DEG = 180 / Math.PI;
 const HEIGHT_QUALITY_COLORS: Record<HeightQuality, string> = {
   surveyed: "#2b6cb0",
   explicit: "#38a169",
+  derived: "#805ad5",
   levels: "#d69e2e",
   inferred: "#dd6b20",
   default: "#c53030",
@@ -84,9 +92,41 @@ const HEIGHT_QUALITY_COLORS: Record<HeightQuality, string> = {
 const HEIGHT_QUALITY_LABELS: Record<HeightQuality, string> = {
   surveyed: "Surveyed",
   explicit: "Explicit height",
+  derived: "Derived from source geometry",
   levels: "Estimated from storeys",
   inferred: "Inferred (guessed)",
   default: "Default (unknown)",
+};
+
+/**
+ * MapLibre `match` expression over `heightQuality`, BUILT from
+ * `HEIGHT_QUALITY_COLORS` so a tier can never be silently omitted from the paint: a
+ * tier with no case falls through to the fallback colour and is then drawn as some
+ * colour the legend does not list for it (which is exactly how `derived` used to
+ * render as "Default (unknown)" red). Like the legend, this list is derived, not
+ * maintained by hand.
+ */
+const heightQualityColorMatch = (): maplibregl.ExpressionSpecification =>
+  ["match", ["get", "heightQuality"], ...Object.entries(HEIGHT_QUALITY_COLORS).flatMap(([quality, colour]) => [quality, colour]), HEIGHT_QUALITY_COLORS.default] as unknown as maplibregl.ExpressionSpecification;
+
+/**
+ * Quality overlay: five classes (deliverable 2). Colour is NOT the only channel —
+ * every class also carries a distinct one-letter TEXT LABEL (`QUALITY_CLASS_LABEL`,
+ * rendered as a MapLibre symbol layer) so the overlay reads without colour vision.
+ */
+const QUALITY_CLASS_COLORS: Record<QualityClass, string> = {
+  authoritative: "#2b6cb0",
+  derived: "#d69e2e",
+  "inferred-default": "#dd6b20",
+  conflict: "#9b2c2c",
+  missing: "#718096",
+};
+const QUALITY_CLASS_WORDS: Record<QualityClass, string> = {
+  authoritative: "Authoritative / explicit",
+  derived: "Derived",
+  "inferred-default": "Inferred / default",
+  conflict: "Provider conflict",
+  missing: "Missing / limited source",
 };
 
 /**
@@ -219,6 +259,42 @@ async function sampleFrames(map: maplibregl.Map, durationMs: number): Promise<Fr
   };
 }
 
+/**
+ * Resolves once the map has painted a frame that reflects every style change queued before
+ * the call. Needed because a MapLibre style change reaches the canvas several render frames
+ * after the React update that caused it: an e2e screenshot taken immediately after a UI
+ * action captures the PREVIOUS state. Measured on the quality overlay toggle, the new
+ * visibility only appears on the 4th `render` event after the checkbox change, so neither
+ * one frame nor two rAFs is enough.
+ *
+ * `idle` fires at the end of a render that left nothing dirty, and `triggerRepaint()`
+ * guarantees such a render happens, so this cannot return before the queued change is
+ * painted. The rAF first lets any pending React passive effect apply its style change.
+ *
+ * Returns `false` when the map never became idle before the timeout (tiles still
+ * arriving): the caller produced a screenshot of a possibly-partial frame and says so,
+ * rather than a hang and rather than a silent success claim.
+ */
+function waitForPaint(map: maplibregl.Map, timeoutMs = 5000): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (painted: boolean): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      map.off("idle", onIdle);
+      resolve(painted);
+    };
+    const onIdle = (): void => finish(true);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    requestAnimationFrame(() => {
+      if (done) return;
+      map.once("idle", onIdle);
+      map.triggerRepaint();
+    });
+  });
+}
+
 function failureText(f: { kind: string; detail: string }): string {
   return `${f.kind}: ${f.detail}`;
 }
@@ -243,10 +319,52 @@ function fmtBound(ms: number, windowStartMs: number): string {
   return fmtDate(ms) === fmtDate(windowStartMs) ? fmtTime(ms) : `${fmtDate(ms)} ${fmtTime(ms)}`;
 }
 
+/** `"default"` is the ONLY level that is a blanket fallback never measured for this object. */
+function levelText(level: DataQualityResult["level"]): string {
+  return level === "default" ? `${level} (fallback — not measured)` : level;
+}
+
+function sourceRefText(s: DataSourceRef): string {
+  const parts = [s.provider];
+  if (s.dataset !== undefined) parts.push(s.dataset);
+  if (s.sourceId !== undefined) parts.push(`#${s.sourceId}`);
+  return parts.join(" ");
+}
+
+/**
+ * Plain-object quality summary for a selected building — used by both the inspector
+ * panel and `window.__opensun.collect()` (deliverable 5), so e2e can assert on exact
+ * field values instead of parsing rendered text.
+ */
+function buildingQualitySummary(b: BuildingObstacle) {
+  return {
+    id: b.id,
+    provider: b.source.provider,
+    mergedFromProviders: (b.mergedFrom ?? [b.source]).map((s) => s.provider),
+    footprintLevel: b.quality?.footprint.level ?? null,
+    height: {
+      value: b.roofHeight - b.baseHeight,
+      method: b.heightMethod ?? null,
+      level: b.quality?.height.level ?? null,
+      assumptions: b.quality?.height.assumptions ?? [],
+    },
+    roof: b.roof === undefined ? null : { shape: b.roof.shape, ridgeHeight: b.roof.ridgeHeight ?? null, level: b.roof.quality.level },
+    conflicts: (b.conflicts ?? []).map((c) => ({
+      field: c.field,
+      reason: c.reason,
+      selected: c.selected.provider,
+      alternatives: c.alternatives.map((a) => a.source.provider),
+    })),
+  };
+}
+
 const BUILDINGS_SOURCE_ID = "opensun-buildings";
 const BUILDINGS_LAYER_ID = "opensun-buildings-fill";
 const SHADOWS_SOURCE_ID = "opensun-shadows";
 const SHADOWS_LAYER_ID = "opensun-shadows-fill";
+const QUALITY_SOURCE_ID = "opensun-quality";
+const QUALITY_FILL_LAYER_ID = "opensun-quality-fill";
+const QUALITY_LABEL_LAYER_ID = "opensun-quality-label";
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 
 export function App(): React.ReactElement {
@@ -268,6 +386,11 @@ export function App(): React.ReactElement {
 
   const [analysis, setAnalysis] = useState<PointAnalysis | null>(null);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
+
+  // H-UI: quality/provenance inspector + overlay (deliverables 1-2). Rendering only —
+  // neither the selection nor the overlay ever feeds back into loadScene/analyzePoint.
+  const [selectedBuildingId, setSelectedBuildingId] = useState<string | null>(null);
+  const [qualityOverlayOn, setQualityOverlayOn] = useState(false);
 
   const requestGeneration = useRef(0);
 
@@ -322,20 +445,54 @@ export function App(): React.ReactElement {
           "fill-extrusion-base": ["get", "baseHeight"],
           "fill-extrusion-height": ["get", "roofHeight"],
           "fill-extrusion-opacity": 0.85,
+          "fill-extrusion-color": heightQualityColorMatch(),
+        },
+      });
+      // Quality overlay (deliverable 2): a thin fill-extrusion CAP + a text-label layer,
+      // OFF by default (`layout.visibility: "none"`). It is a `fill-extrusion` (base =
+      // roofHeight, height = roofHeight + 1.5m) rather than a ground-level `fill` layer:
+      // MapLibre draws fill-extrusions in their own depth-sorted 3D pass regardless of
+      // style layer order, so a flat overlay at z=0 renders BEHIND the opaque buildings
+      // layer's roof and is invisible. Sitting just above the roof avoids that. Colour is
+      // a secondary cue only; the NON-COLOUR channel is the one-letter text label
+      // (A/D/I/C/M — see `QUALITY_CLASS_LABEL` in map-geojson.ts), so the class reads
+      // without colour.
+      map.addSource(QUALITY_SOURCE_ID, { type: "geojson", data: EMPTY_FC });
+      map.addLayer({
+        id: QUALITY_FILL_LAYER_ID,
+        type: "fill-extrusion",
+        source: QUALITY_SOURCE_ID,
+        layout: { visibility: "none" },
+        paint: {
+          "fill-extrusion-base": ["get", "roofHeight"],
+          "fill-extrusion-height": ["+", ["get", "roofHeight"], 1.5],
           "fill-extrusion-color": [
             "match",
-            ["get", "heightQuality"],
-            "surveyed",
-            HEIGHT_QUALITY_COLORS.surveyed,
-            "explicit",
-            HEIGHT_QUALITY_COLORS.explicit,
-            "levels",
-            HEIGHT_QUALITY_COLORS.levels,
-            "inferred",
-            HEIGHT_QUALITY_COLORS.inferred,
-            HEIGHT_QUALITY_COLORS.default,
+            ["get", "qualityClass"],
+            "authoritative",
+            QUALITY_CLASS_COLORS.authoritative,
+            "derived",
+            QUALITY_CLASS_COLORS.derived,
+            "inferred-default",
+            QUALITY_CLASS_COLORS["inferred-default"],
+            "conflict",
+            QUALITY_CLASS_COLORS.conflict,
+            QUALITY_CLASS_COLORS.missing,
           ],
+          "fill-extrusion-opacity": 0.95,
         },
+      });
+      map.addLayer({
+        id: QUALITY_LABEL_LAYER_ID,
+        type: "symbol",
+        source: QUALITY_SOURCE_ID,
+        layout: {
+          visibility: "none",
+          "text-field": ["get", "qualityLabel"],
+          "text-size": 14,
+          "text-font": ["Noto Sans Regular"],
+        },
+        paint: { "text-color": "#111", "text-halo-color": "#fff", "text-halo-width": 1.5 },
       });
       setMapLoaded(true);
     });
@@ -362,6 +519,37 @@ export function App(): React.ReactElement {
     if (source === undefined) return;
     source.setData(loadedScene === null ? EMPTY_FC : (buildingsToGeoJson(loadedScene.scene.buildings) as never));
   }, [loadedScene, mapLoaded]);
+
+  // ---- Quality overlay layer data (deliverable 2): rendering only, same buildings. ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map === null || !mapLoaded) return;
+    const source = map.getSource(QUALITY_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (source === undefined) return;
+    source.setData(
+      loadedScene === null ? EMPTY_FC : (buildingsQualityToGeoJson(loadedScene.scene.buildings) as never),
+    );
+  }, [loadedScene, mapLoaded]);
+
+  // ---- Quality overlay visibility toggle. Never touches shadow/analysis state. ----
+  useEffect(() => {
+    const map = mapRef.current;
+    if (map === null || !mapLoaded) return;
+    const visibility = qualityOverlayOn ? "visible" : "none";
+    map.setLayoutProperty(QUALITY_FILL_LAYER_ID, "visibility", visibility);
+    map.setLayoutProperty(QUALITY_LABEL_LAYER_ID, "visibility", visibility);
+  }, [qualityOverlayOn, mapLoaded]);
+
+  // ---- Selection reset: a stale id from a previous scene must never resolve to the wrong building. ----
+  useEffect(() => {
+    if (selectedBuildingId === null) return;
+    if (loadedScene?.scene.buildings.some((b) => b.id === selectedBuildingId) !== true) {
+      setSelectedBuildingId(null);
+    }
+    // Only reruns when the scene itself changes; selectedBuildingId is read, not depended on,
+    // so clicking a row does not immediately re-trigger this check against a stale closure.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadedScene]);
 
   // ---- Shadow layer: recomputed whenever the scene or time changes. ----
   const timestampMs = Date.parse(state.timestampUtc);
@@ -505,6 +693,7 @@ export function App(): React.ReactElement {
         return { lat: c.lat, lon: c.lng, zoom: m.getZoom() };
       },
       sampleFrames: (ms) => (mapRef.current === null ? Promise.resolve(null) : sampleFrames(mapRef.current, ms)),
+      waitForPaint: () => (mapRef.current === null ? Promise.resolve(false) : waitForPaint(mapRef.current)),
       shadowGeoJson: async () => {
         const map = mapRef.current;
         if (map === null) return null;
@@ -539,6 +728,16 @@ export function App(): React.ReactElement {
           : { analysisVisibilityMs: analysis.timingsMs.visibility, analysisExposureMs: analysis.timingsMs.exposure }),
       },
       analysis,
+      quality: {
+        selectedQuality: (() => {
+          const b = loadedScene?.scene.buildings.find((x) => x.id === selectedBuildingId);
+          return b === undefined ? null : buildingQualitySummary(b);
+        })(),
+        terrainModel: loadedScene?.terrainRef?.model ?? null,
+        terrainResolutionMetres: loadedScene?.terrainRef?.resolutionMetres ?? null,
+        conflictCount: loadedScene?.conflictCount ?? null,
+        overlayOn: qualityOverlayOn,
+      },
     });
   });
 
@@ -726,6 +925,196 @@ export function App(): React.ReactElement {
                 ))}
               </ul>
             )}
+
+            {/* Deliverable 3: provider diagnostics. Never a pass/fail gate — counts only. */}
+            <div data-testid="provider-diagnostics" style={{ marginTop: 6, color: "#555" }}>
+              Candidates: {loadedScene.metrics.candidateCount} · dedup matches: {loadedScene.metrics.dedupMatches} (
+              {loadedScene.metrics.crossReferenceMatches} cross-ref, {loadedScene.metrics.geometryMatches} geometry) ·
+              conflicts: {loadedScene.conflictCount}
+              <div>
+                Height method:{" "}
+                {Object.entries(loadedScene.metrics.heightByMethod)
+                  .filter(([, n]) => n > 0)
+                  .map(([m, n]) => `${m}: ${n}`)
+                  .join(", ") || "none"}
+              </div>
+              {Object.keys(loadedScene.rejectedByProvider).length > 0 && (
+                <div>
+                  Rejected malformed features:{" "}
+                  {Object.entries(loadedScene.rejectedByProvider)
+                    .map(([p, n]) => `${p}: ${n}`)
+                    .join(", ")}
+                </div>
+              )}
+            </div>
+
+            {/* Deliverable 1 (terrain) */}
+            {loadedScene.terrainRef !== undefined && (
+              <div data-testid="terrain-provenance" style={{ marginTop: 6, color: "#555" }}>
+                Terrain: {loadedScene.terrainRef.provider} / {loadedScene.terrainRef.datasetId} — model{" "}
+                <strong>{loadedScene.terrainRef.model}</strong>, {loadedScene.terrainRef.resolutionMetres} m
+                resolution
+                {loadedScene.terrainRef.verticalDatum !== undefined &&
+                  `, vertical datum ${loadedScene.terrainRef.verticalDatum}`}
+                {loadedScene.terrainRef.version !== undefined && `, version ${loadedScene.terrainRef.version}`}
+                {loadedScene.terrainQuality !== undefined && (
+                  <div>
+                    Terrain quality: {levelText(loadedScene.terrainQuality.level)}
+                    {loadedScene.terrainQuality.assumptions.length > 0 && (
+                      <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
+                        {loadedScene.terrainQuality.assumptions.map((a, i) => (
+                          <li key={i}>{a}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Deliverable 1 (vegetation): no map layer renders vegetation yet, so this list
+                is the only place its provenance is visible. */}
+            {loadedScene.scene.vegetation.length > 0 && (
+              <div data-testid="vegetation-quality" style={{ marginTop: 6, color: "#555" }}>
+                Vegetation:
+                <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
+                  {loadedScene.scene.vegetation.map((v) => (
+                    <li key={v.id}>
+                      {v.id} — {v.source.provider}
+                      {v.kind !== undefined && ` (${v.kind})`}
+                      {v.quality !== undefined && (
+                        <>
+                          : geometry {levelText(v.quality.geometry.level)}, height{" "}
+                          {levelText(v.quality.height.level)}, transmission {levelText(v.quality.transmission.level)}
+                          {v.quality.transmission.assumptions.length > 0 &&
+                            ` — ${v.quality.transmission.assumptions.join("; ")}`}
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* Deliverable 2: quality overlay toggle + legend. Off by default, rendering only. */}
+            <div style={{ marginTop: 6 }}>
+              <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <input
+                  type="checkbox"
+                  data-testid="quality-overlay-toggle"
+                  checked={qualityOverlayOn}
+                  onChange={(e) => setQualityOverlayOn(e.target.checked)}
+                  style={{ minHeight: 20, minWidth: 20 }}
+                />
+                Quality overlay (footprint fill + text label; colour is not the only cue)
+              </label>
+              {qualityOverlayOn && (
+                <ul data-testid="quality-legend" style={{ margin: "4px 0 0", paddingLeft: 0, listStyle: "none" }}>
+                  {(Object.keys(QUALITY_CLASS_WORDS) as QualityClass[]).map((c) => (
+                    <li key={c} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          display: "inline-block",
+                          width: 16,
+                          height: 16,
+                          background: QUALITY_CLASS_COLORS[c],
+                          border: "1px solid #0003",
+                          textAlign: "center",
+                          font: "bold 11px system-ui, sans-serif",
+                          lineHeight: "16px",
+                        }}
+                      >
+                        {QUALITY_CLASS_LABEL[c]}
+                      </span>
+                      {QUALITY_CLASS_WORDS[c]}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {/* Deliverable 1 (building): pick a building, then its quality/provenance below. */}
+            {loadedScene.scene.buildings.length > 0 && (
+              <div style={{ marginTop: 6 }}>
+                Buildings (click to inspect):
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginTop: 2 }}>
+                  {loadedScene.scene.buildings.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      data-testid={`building-row-${b.id}`}
+                      onClick={() => setSelectedBuildingId(b.id)}
+                      aria-pressed={selectedBuildingId === b.id}
+                      style={{
+                        minHeight: 28,
+                        padding: "2px 8px",
+                        fontWeight: selectedBuildingId === b.id ? 700 : 400,
+                        border: selectedBuildingId === b.id ? "2px solid #333" : "1px solid #999",
+                      }}
+                    >
+                      {b.id}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {(() => {
+              const b = loadedScene.scene.buildings.find((x) => x.id === selectedBuildingId);
+              if (b === undefined) return null;
+              const height = b.roofHeight - b.baseHeight;
+              return (
+                <div
+                  data-testid="quality-inspector"
+                  style={{ marginTop: 6, padding: 6, border: "1px solid #ccc", borderRadius: 4 }}
+                >
+                  <div style={{ fontWeight: 600 }}>Quality/provenance: {b.id}</div>
+                  <div>
+                    Provider: {sourceRefText(b.source)}
+                    {(b.mergedFrom?.length ?? 0) > 1 &&
+                      ` — merged from ${b.mergedFrom!.map(sourceRefText).join(", ")}`}
+                  </div>
+                  <div>Footprint quality: {b.quality === undefined ? "unknown" : levelText(b.quality.footprint.level)}</div>
+                  <div>
+                    Height: {height} m — method {b.heightMethod ?? "unknown"}, quality{" "}
+                    {b.quality === undefined ? "unknown" : levelText(b.quality.height.level)}
+                    {b.quality !== undefined && b.quality.height.assumptions.length > 0 && (
+                      <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
+                        {b.quality.height.assumptions.map((a, i) => (
+                          <li key={i}>{a}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                  {b.roof !== undefined && (
+                    <div>
+                      Roof: {b.roof.shape}
+                      {b.roof.ridgeHeight !== undefined && `, ridge ${b.roof.ridgeHeight} m`}, quality{" "}
+                      {levelText(b.roof.quality.level)}
+                    </div>
+                  )}
+                  {b.roof?.ridgeHeight !== undefined && b.roof.ridgeHeight > b.roofHeight && (
+                    <div data-testid="roof-flat-prism-limitation" style={{ marginTop: 2, color: "#a00" }}>
+                      Shadows use the flat prism top ({b.roofHeight} m), not the ridge ({b.roof.ridgeHeight} m): the CPU
+                      engine extrudes flat prisms, so a pitched roof's ridge is metadata only.
+                    </div>
+                  )}
+                  {(b.conflicts?.length ?? 0) > 0 && (
+                    <div role="alert" data-testid="quality-conflict-warning" style={{ marginTop: 4, color: "#a00" }}>
+                      Provider conflict:
+                      <ul style={{ margin: "2px 0 0", paddingLeft: 18 }}>
+                        {b.conflicts!.map((c, i) => (
+                          <li key={i}>
+                            {c.field}: kept {sourceRefText(c.selected)} over{" "}
+                            {c.alternatives.map((a) => sourceRefText(a.source)).join(", ")} — {c.reason}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 

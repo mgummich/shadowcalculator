@@ -9,7 +9,12 @@ already decided.
 
 ```
 provider-osm            Overpass transport + parse + validate
-terrain/source.ts       DEM tile transport + decode
+provider-overture       Overture buildings parse + validate
+provider-cityjson       CityJSON / LoD2 parse + validate
+terrain/source.ts       DEM tile transport + decode, multi-source with fallback
+        |
+        v  normalised BuildingCandidate (packages/data-model)
+analysis/conflate.ts    identity/dedup + field-level selection + conflicts
         |
         v  normalised world model (packages/data-model)
 geometry / terrain      pure spatial primitives, ENU frames, DEM sampling
@@ -24,8 +29,21 @@ analysis                loadScene / analyzePoint seam, provenance rollup
 apps/web                MapLibre rendering, interaction, provenance UX
 ```
 
+A provider's own schema never leaves its package. Every provider converges on
+`BuildingCandidate`, conflation turns many candidates into one `BuildingObstacle`
+per real building, and analysis and rendering only ever see world-model types.
+The selection and deduplication policy is documented in `docs/DATA_MODEL.md` and
+pinned by `validation/data-quality`.
+
 Dependencies point downward only. No package may import React, DOM, or MapLibre —
 only `apps/web` may. This is the single most important invariant in the repo.
+
+It is enforced structurally, not by review: `validation/tsconfig.json` compiles
+every package with `lib: ["ES2022"]` and no DOM lib, and it is part of
+`npm run typecheck`, so a package that reaches for a browser global
+(`createImageBitmap`, `OffscreenCanvas`, `document`, …) fails the build. That is
+how `decodeImageBitmap` was found living in `@opensun/terrain` and moved to
+`apps/web/src/image-decode.ts`.
 
 There is no `map-maplibre` package and no `shadow-gpu`. Neither earned its keep at
 Milestone 1: MapLibre code lives in `apps/web`, and there is no GPU path at all, so
@@ -41,7 +59,9 @@ Milestone 1: MapLibre code lives in `apps/web`, and there is no GPU path at all,
 | `terrain` | DEM math must affect analysis even when terrain is not rendered |
 | `provider-osm` | Transport (network, retries) is separated from parsing (pure, testable) |
 | `shadow-cpu` | Reference implementation; defines correct answers |
-| `analysis` | Composes the two providers and the engine; the only place orchestration, provenance rollup and the solar-day window live, so React does none of it |
+| `provider-overture` | Overture's GERS ids, `sources[]` cross-references and schema stop here |
+| `provider-cityjson` | CityJSON's quantised vertex grid, LoD levels and semantic surfaces stop here |
+| `analysis` | Composes the providers and the engine; the only place orchestration, conflation, provenance rollup and the solar-day window live, so React does none of it |
 
 ## Coordinate frames
 - Geographic boundary: WGS84 lon/lat degrees + ellipsoidal/orthometric height (metres).

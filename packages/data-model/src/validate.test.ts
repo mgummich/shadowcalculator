@@ -135,7 +135,7 @@ describe("parseBuildingObstacle", () => {
     expect(value(parseBuildingObstacle(building(over)))).toEqual(building(over));
   });
 
-  it.each(["surveyed", "explicit", "levels", "inferred", "default"])("accepts heightQuality %s", (q) => {
+  it.each(["surveyed", "explicit", "derived", "levels", "inferred", "default"])("accepts heightQuality %s", (q) => {
     expect(value(parseBuildingObstacle(building({ heightQuality: q }))).heightQuality).toBe(q);
   });
 

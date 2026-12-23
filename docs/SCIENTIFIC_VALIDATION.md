@@ -69,6 +69,18 @@ different pvlib release would silently change *both* `reference.json` and the ex
 coefficient tables in `spa-tables.ts`. Regenerating with the pinned versions reproduces
 both files byte-for-byte.
 
+What is enforced by the suite, and what is not. The suite has no Python environment, so:
+
+- **Enforced:** the coefficient tables' *values*, numerically, by
+  `reference.test.ts` (629 pvlib cases at 5e-4 deg) — a coefficient change that matters
+  moves a result and fails there. Also enforced by `pins.test.ts`: the pvlib/pandas
+  versions *recorded in* `reference.json` must equal the pins, `spa-tables.ts` must export
+  exactly the tables `dump_tables.py` writes, every row must be a finite tuple of the
+  generator's arity, and the dominant L0 term must be the published one.
+- **Not enforced:** byte-identity with a fresh `dump_tables.py` run, which needs the pinned
+  Python environment. The numeric check above is what makes that gap tolerable: a byte
+  change that cannot affect any of the 629 results cannot affect an answer either.
+
 Committed artefacts:
 
 - `validation/pvlib/generate_reference.py` — generator (deterministic; the random sweep

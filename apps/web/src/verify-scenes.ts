@@ -7,8 +7,16 @@
  * the app (buildings layer, shadow layer, point analysis) runs unmodified
  * against it.
  */
-import type { BuildingObstacle, HeightQuality, Scene, VegetationObstacle } from "@opensun/data-model";
-import type { LoadedScene, SourceInfo } from "@opensun/analysis";
+import type {
+  BuildingObstacle,
+  DataQualityResult,
+  HeightQuality,
+  Scene,
+  TerrainRef,
+  VegetationObstacle,
+} from "@opensun/data-model";
+import { dataQuality } from "@opensun/data-model";
+import { NO_CONFLATION, type LoadedScene, type SourceInfo } from "@opensun/analysis";
 import type { TerrainInput } from "@opensun/analysis";
 import { lonLatToTile, tilePixelToLonLat, type ElevationGrid, type DemTile } from "@opensun/terrain";
 
@@ -59,18 +67,38 @@ function emptyScene(): Scene {
 }
 
 function heightQualityCounts(buildings: readonly BuildingObstacle[]): Record<HeightQuality, number> {
-  const counts: Record<HeightQuality, number> = { surveyed: 0, explicit: 0, levels: 0, inferred: 0, default: 0 };
+  const counts: Record<HeightQuality, number> = {
+    surveyed: 0,
+    explicit: 0,
+    derived: 0,
+    levels: 0,
+    inferred: 0,
+    default: 0,
+  };
   for (const b of buildings) counts[b.heightQuality]++;
   return counts;
 }
 
-function loadedFrom(scene: Scene, terrain?: TerrainInput, terrainSource?: SourceInfo): LoadedScene {
+function loadedFrom(
+  scene: Scene,
+  terrain?: TerrainInput,
+  terrainSource?: SourceInfo,
+  terrainRef?: TerrainRef,
+  terrainQuality?: DataQualityResult,
+): LoadedScene {
+  let conflictCount = 0;
+  for (const b of scene.buildings) conflictCount += b.conflicts?.length ?? 0;
   return {
     scene,
     ...(terrain === undefined ? {} : { terrain }),
     buildingCount: scene.buildings.length,
     vegetationCount: scene.vegetation.length,
     heightQuality: heightQualityCounts(scene.buildings),
+    metrics: NO_CONFLATION,
+    conflictCount,
+    rejectedByProvider: {},
+    ...(terrainRef === undefined ? {} : { terrainRef }),
+    ...(terrainQuality === undefined ? {} : { terrainQuality }),
     sources: [
       ABSENT("buildings", "Synthetic verify scene (no OSM query)"),
       terrainSource ?? ABSENT("terrain", "Synthetic verify scene (no DEM query)"),
@@ -189,12 +217,178 @@ function buildScenes(): Record<string, VerifyScene> {
     description: "A point with an obstacle to its west: a known sunny-then-shaded daily pattern.",
   };
 
+  // Phase 2 quality/provenance fixture: one building per DataQualityLevel bucket the
+  // overlay must distinguish, plus a provider conflict, a DSM terrain (triggers the
+  // double-counting warning) and one vegetation obstacle. Deterministic, no network —
+  // e2e/quality.spec.ts drives its assertions off this exact scene.
+  const authoritative: BuildingObstacle = {
+    ...building("q-authoritative", "surveyed", { e: -30, n: 15 }, 8, 22),
+    source: { provider: "cityjson", sourceId: "q-authoritative" },
+    heightMethod: "authoritative-lod",
+    quality: {
+      footprint: dataQuality("authoritative", { provider: "cityjson", dataset: "Munich LoD2" }),
+      height: dataQuality(
+        "authoritative",
+        { provider: "cityjson", dataset: "Munich LoD2" },
+        [],
+        ["height taken directly from the surveyed LoD2 solid"],
+      ),
+      roof: dataQuality("authoritative", { provider: "cityjson", dataset: "Munich LoD2" }),
+    },
+    roof: {
+      shape: "hipped",
+      // Above the modelled top (22 m): a pitched roof whose ridge the flat-prism
+      // engine does not cast, so the inspector must say so rather than let the
+      // ridge read as if it were in the shadow geometry.
+      ridgeHeight: 24,
+      quality: dataQuality("authoritative", { provider: "cityjson", dataset: "Munich LoD2" }),
+    },
+    mergedFrom: [{ provider: "cityjson", sourceId: "q-authoritative" }],
+  };
+
+  const derived: BuildingObstacle = {
+    ...building("q-derived", "levels", { e: 0, n: 15 }, 7, 12),
+    source: { provider: "osm", sourceId: "q-derived" },
+    heightMethod: "levels",
+    quality: {
+      footprint: dataQuality("explicit", { provider: "osm" }),
+      height: dataQuality(
+        "derived",
+        { provider: "osm" },
+        [],
+        ["4 storeys x 3.0 m per storey assumed (building:levels=4, no explicit height tag)"],
+      ),
+    },
+    mergedFrom: [{ provider: "osm", sourceId: "q-derived" }],
+  };
+
+  const conflictSelected = { provider: "osm", sourceId: "q-conflict" };
+  const conflictAlternative = { provider: "overture", sourceId: "q-conflict" };
+  const conflict: BuildingObstacle = {
+    ...building("q-conflict", "explicit", { e: 30, n: 15 }, 7, 14),
+    source: conflictSelected,
+    heightMethod: "explicit-tag",
+    quality: {
+      footprint: dataQuality("explicit", { provider: "osm" }),
+      height: {
+        level: "explicit",
+        issues: ["provider-conflict"],
+        sources: [conflictSelected, conflictAlternative],
+        assumptions: ["kept OSM's explicit height tag over Overture's conflicting explicit height"],
+      },
+    },
+    conflicts: [
+      {
+        field: "height",
+        reason:
+          "providers disagree at the same method rank (explicit-tag); resolved by provider trust order then candidate id, value NOT averaged",
+        selected: conflictSelected,
+        alternatives: [{ source: conflictAlternative, value: "18 m (explicit-tag)" }],
+      },
+    ],
+    mergedFrom: [conflictSelected, conflictAlternative],
+  };
+
+  const defaulted: BuildingObstacle = {
+    ...building("q-default", "default", { e: -15, n: -20 }, 6, 8),
+    source: { provider: "osm", sourceId: "q-default" },
+    heightMethod: "fallback-constant",
+    quality: {
+      footprint: dataQuality("explicit", { provider: "osm" }),
+      height: dataQuality(
+        "default",
+        { provider: "osm" },
+        ["missing-height", "default-height"],
+        ["no provider stated a height; blanket 8 m default applied during selection"],
+      ),
+    },
+    mergedFrom: [{ provider: "osm", sourceId: "q-default" }],
+  };
+
+  const geometryDerived: BuildingObstacle = {
+    ...building("q-geometry", "derived", { e: 15, n: -20 }, 6, 14),
+    source: { provider: "cityjson", sourceId: "q-geometry" },
+    heightMethod: "geometry-derived",
+    quality: {
+      footprint: dataQuality("derived", { provider: "cityjson" }),
+      height: dataQuality(
+        "derived",
+        { provider: "cityjson" },
+        [],
+        ["extent of the source's own LoD 1 geometry (maxZ - minZ), not a stated height"],
+      ),
+    },
+    mergedFrom: [{ provider: "cityjson", sourceId: "q-geometry" }],
+  };
+
+  const qualityVegetation: VegetationObstacle = {
+    id: "q-veg-1",
+    geometry: { type: "Point", coordinates: [ORIGIN.lon + 0.0006, ORIGIN.lat - 0.0003] },
+    baseHeight: 0,
+    topHeight: 9,
+    transmission: { direct: 0.15 },
+    source: { provider: "osm", sourceId: "q-veg-1" },
+    kind: "tree",
+    leafType: "broadleaved",
+    quality: {
+      geometry: dataQuality("explicit", { provider: "osm" }),
+      height: dataQuality("inferred", { provider: "osm" }, [], ["height inferred from OSM tree species typical height"]),
+      transmission: dataQuality(
+        "inferred",
+        { provider: "osm" },
+        ["approximate-transmission"],
+        ["broadleaved canopy in leaf approximated at 15% direct-beam transmission"],
+      ),
+    },
+  };
+
+  const qualityScene: Scene = {
+    origin: ORIGIN,
+    buildings: [authoritative, derived, conflict, defaulted, geometryDerived],
+    vegetation: [qualityVegetation],
+    terrain: {
+      provider: "synthetic-dsm",
+      datasetId: "synthetic-dsm-30m",
+      resolutionMetres: 30,
+      model: "DSM",
+      verticalDatum: "EGM96",
+      version: "v2026",
+    },
+  };
+  const qualityVerify: VerifyScene = {
+    loaded: loadedFrom(
+      qualityScene,
+      undefined,
+      {
+        kind: "terrain",
+        label: "Synthetic DSM (quality fixture)",
+        url: "n/a — synthetic verify scene",
+        licence: "n/a",
+        status: "loaded",
+        detail: "30 m resolution, no horizon march configured",
+      },
+      qualityScene.terrain,
+      {
+        level: "derived",
+        issues: ["coarse-terrain"],
+        sources: [{ provider: "synthetic-dsm" }],
+        assumptions: [
+          "DSM includes surface objects (vegetation/buildings); using it as bare ground may double-count height for obstacles already modelled separately",
+        ],
+      },
+    ),
+    observationPoint: ORIGIN,
+    description:
+      "Quality/provenance fixture: one building per quality level, a provider conflict, a DSM terrain and one vegetation obstacle.",
+  };
+
   return {
     solar,
     buildings: buildingsVerify,
     terrain: terrainVerify,
     shadows: shadowsVerify,
     exposure: exposureVerify,
+    quality: qualityVerify,
   };
 }
 
@@ -206,4 +400,4 @@ export function verifyScene(id: string): VerifyScene | undefined {
   return cache[id];
 }
 
-export const VERIFY_SCENE_IDS = ["solar", "buildings", "terrain", "shadows", "exposure"] as const;
+export const VERIFY_SCENE_IDS = ["solar", "buildings", "terrain", "shadows", "exposure", "quality"] as const;

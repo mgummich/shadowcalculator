@@ -10,6 +10,9 @@
 export type { LoadedScene, SceneLoadRequest, SourceInfo } from "./scene-load.js";
 export { loadScene } from "./scene-load.js";
 
+export type { CandidateGroup, ConflateMetrics, ConflateOptions, ConflateResult } from "./conflate.js";
+export { NO_CONFLATION, conflateBuildings } from "./conflate.js";
+
 export type { PointAnalysis, PointAnalysisRequest } from "./point-analysis.js";
 export { analyzePoint } from "./point-analysis.js";
 

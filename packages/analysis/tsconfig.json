@@ -6,6 +6,8 @@
     { "path": "../data-model" },
     { "path": "../shadow-cpu" },
     { "path": "../provider-osm" },
-    { "path": "../terrain" }
+    { "path": "../terrain" },
+    { "path": "../provider-overture" },
+    { "path": "../provider-cityjson" }
   ]
 }

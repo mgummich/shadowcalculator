@@ -228,6 +228,42 @@ describe("terrain horizon", () => {
     expect(v.limitations.some((l) => l.kind === "data-limitation" && l.detail.includes("no DEM"))).toBe(true);
   });
 
+  it("forwards the DEM's own quality caveats into the answer, not just the provenance panel", () => {
+    // A DSM (or an unclassified mosaic) already contains buildings and canopy, so sampling
+    // it as bare ground double-counts them. That caveat is authored in @opensun/terrain's
+    // `buildDemQuality` and must reach every result that used the DEM.
+    const caveat = "SYNTHETIC-CAVEAT: terrain surface model is unknown";
+    const scene: Scene = {
+      ...CUBE_SCENE,
+      terrain: {
+        provider: "test",
+        datasetId: "test-dem",
+        resolutionMetres: 30,
+        model: "unknown",
+        quality: { level: "derived", issues: ["coarse-terrain"], sources: [{ provider: "test" }], assumptions: [caveat] },
+      },
+    };
+    const v = pointSunVisibility(scene, observer, SUN_45_SOUTH, terrain);
+    if (!v.ok) throw new Error(v.failure.detail);
+    expect(v.value.limitations.some((l) => l.kind === "data-limitation" && l.detail === caveat)).toBe(true);
+
+    // A scene declaring the model but carrying no quality block still gets one: a DSM
+    // answer must never be silent about the double-count.
+    const noQuality: Scene = {
+      ...CUBE_SCENE,
+      terrain: { provider: "test", datasetId: "t", resolutionMetres: 30, model: "DSM" },
+    };
+    const q = pointSunVisibility(noQuality, observer, SUN_45_SOUTH, terrain);
+    if (!q.ok) throw new Error(q.failure.detail);
+    expect(q.value.limitations.some((l) => l.detail.includes("surface model is DSM"))).toBe(true);
+
+    // Bare earth is not caveated.
+    const bare: Scene = { ...CUBE_SCENE, terrain: { provider: "test", datasetId: "t", resolutionMetres: 30, model: "DTM" } };
+    const b = pointSunVisibility(bare, observer, SUN_45_SOUTH, terrain);
+    if (!b.ok) throw new Error(b.failure.detail);
+    expect(b.value.limitations).toEqual([]);
+  });
+
   it("uses the DEM decoder's own elevations unchanged", () => {
     // Guards the fixture, not the engine: Terrarium 0 m must decode to 0 m.
     expect(decodeDemPixel("terrarium", 128, 0, 0)).toBe(0);

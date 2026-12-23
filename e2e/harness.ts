@@ -123,6 +123,16 @@ export async function runScenario(
   await page.waitForLoadState("networkidle");
   if (act) await act(page);
 
+  // A MapLibre style change reaches the canvas several render frames after the React update
+  // that caused it (measured: 4 renders for the quality-overlay toggle), so a screenshot
+  // taken right after `act` captures the state BEFORE the action — an artifact that
+  // silently contradicts the feature it is supposed to evidence. `waitForPaint` goes
+  // through the app's own diagnostics seam and resolves true only once the map has painted
+  // a frame reflecting everything queued so far; false means it timed out and the artifact
+  // below may show a stale or partial frame, which must fail loudly, not pass quietly.
+  const painted = await page.evaluate(() => window.__opensun.waitForPaint());
+  expect(painted, `${name}: the map never painted after the scenario action (screenshot would be stale)`).toBe(true);
+
   const dir = path.join(ARTIFACTS, name);
   await mkdir(dir, { recursive: true });
   await page.screenshot({ path: path.join(dir, "screenshot.png") });

@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "noEmit": true,
+    "types": ["node", "geojson"],
+    "lib": ["ES2022"]
+  },
+  "include": ["**/*.ts"]
+}

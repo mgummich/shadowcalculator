@@ -11,6 +11,8 @@
     "@opensun/shadow-cpu": "*",
     "@opensun/provider-osm": "*",
     "@opensun/terrain": "*",
-    "@opensun/geometry": "*"
+    "@opensun/geometry": "*",
+    "@opensun/provider-overture": "*",
+    "@opensun/provider-cityjson": "*"
   }
 }
