@@ -9,11 +9,14 @@
     "packages/*"
   ],
   "scripts": {
+    "check:architecture": "node scripts/check-architecture.mjs",
     "typecheck": "tsc -b && tsc -p e2e && tsc -p validation",
     "test": "vitest run",
     "dev": "npm run dev -w @opensun/web",
     "build": "npm run build -w @opensun/web",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "verify": "npm run check:architecture && npm run typecheck && npm test && npm run build",
+    "verify:full": "npm run verify && npm run test:e2e"
   },
   "devDependencies": {
     "typescript": "^5.9.2",
