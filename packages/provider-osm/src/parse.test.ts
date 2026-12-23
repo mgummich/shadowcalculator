@@ -454,6 +454,13 @@ describe("parseOverpassCandidates: building height method", () => {
     expect(c?.height?.quality.issues).toContain("inferred-height");
   });
 
+  it.each(["constructor", "toString", "__proto__"])("building=%s does not infer a height from Object.prototype", (type) => {
+    expect(parseCandidates({ building: type }).candidates[0]?.height).toBeUndefined();
+    const legacy = parseBuilding({ building: type }).buildings[0];
+    expect(legacy?.roofHeight).toBe(8);
+    expect(legacy?.heightQuality).toBe("default");
+  });
+
   it("roof:shape=gabled -> explicit roof shape", () => {
     const c = parseCandidates({ building: "yes", height: "9", "roof:shape": "gabled" }).candidates[0];
     expect(c?.roof?.shape).toBe("gabled");

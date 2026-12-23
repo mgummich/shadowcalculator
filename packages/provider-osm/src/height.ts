@@ -146,7 +146,8 @@ function resolveStatedTop(tags: Tags, floor: number): StatedTop {
   }
 
   const type = tags["building"] ?? tags["building:part"];
-  const inferred = type === undefined ? undefined : BUILDING_TYPE_HEIGHT_M[type];
+  // Own-property only: tag values like "constructor" must not hit Object.prototype.
+  const inferred = type !== undefined && Object.hasOwn(BUILDING_TYPE_HEIGHT_M, type) ? BUILDING_TYPE_HEIGHT_M[type] : undefined;
   if (inferred !== undefined)
     return {
       state: "ok",
