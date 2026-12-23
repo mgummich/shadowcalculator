@@ -2,20 +2,18 @@
 
 ## Supported Versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
-
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+OpenSun has no versioned releases. Only the latest `main` branch, and the GitHub
+Pages deployment built from it, receive security fixes.
 
 ## Reporting a Vulnerability
 
-Use this section to tell people how to report a vulnerability.
+Report vulnerabilities privately through GitHub:
+**Security → Report a vulnerability** on this repository
+(<https://github.com/mgummich/shadowcalculator/security/advisories/new>).
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+Please do not open a public issue for a vulnerability. Include the affected
+commit or page, steps to reproduce, and the impact you observed.
+
+Reports are handled on a best-effort basis by the maintainer. You will get a
+reply in the advisory thread, and if the report is accepted, the fix and advisory
+are published once `main` is patched.
