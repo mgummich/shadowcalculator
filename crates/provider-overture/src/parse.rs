@@ -261,7 +261,8 @@ fn parse_record(
     options: &OvertureParseOptions,
 ) -> Result<BuildingCandidate, Failure> {
     let at = format!("records[{index}]");
-    let normalized = normalize_record(raw).map_err(|reason| Failure::malformed_with_source(reason, &at))?;
+    let normalized =
+        normalize_record(raw).map_err(|reason| Failure::malformed_with_source(reason, &at))?;
 
     let Some(id) = normalized.id else {
         return Err(Failure::malformed_with_source("id: missing or blank", &at));
@@ -271,7 +272,10 @@ fn parse_record(
         && theme.as_str() != Some("buildings")
     {
         return Err(Failure::malformed_with_source(
-            format!("theme \"{}\" is not the buildings theme", value_display(theme)),
+            format!(
+                "theme \"{}\" is not the buildings theme",
+                value_display(theme)
+            ),
             &id,
         ));
     }
@@ -295,7 +299,10 @@ fn parse_record(
         && h.value <= base_height
     {
         return Err(Failure::malformed_with_source(
-            format!("height {} m is not above min_height {base_height} m", h.value),
+            format!(
+                "height {} m is not above min_height {base_height} m",
+                h.value
+            ),
             &id,
         ));
     }
@@ -313,11 +320,7 @@ fn parse_record(
         },
     });
 
-    let roof = resolve_roof(
-        &normalized.attrs,
-        height.as_ref().map(|h| h.value),
-        &source,
-    );
+    let roof = resolve_roof(&normalized.attrs, height.as_ref().map(|h| h.value), &source);
     let cross_refs = cross_refs_from(&normalized.attrs);
 
     Ok(BuildingCandidate {
@@ -421,7 +424,10 @@ mod tests {
     #[test]
     fn num_floors_derived_height_default_and_custom_floor_height() {
         let r = parse_overture_buildings(
-            &json!([row(json!({ "id": "08b_floors", "num_floors": 4 }), square_geom())]),
+            &json!([row(
+                json!({ "id": "08b_floors", "num_floors": 4 }),
+                square_geom()
+            )]),
             &OvertureParseOptions::default(),
         )
         .unwrap();
@@ -433,7 +439,10 @@ mod tests {
         assert!(h.quality.assumptions[0].contains("num_floors=4"));
 
         let custom = parse_overture_buildings(
-            &json!([row(json!({ "id": "08b_floors2", "num_floors": 4 }), square_geom())]),
+            &json!([row(
+                json!({ "id": "08b_floors2", "num_floors": 4 }),
+                square_geom()
+            )]),
             &OvertureParseOptions {
                 floor_height_metres: 2.5,
             },
@@ -666,7 +675,11 @@ mod tests {
         .unwrap();
         assert!(wrong.candidates.is_empty());
         assert!(wrong.failures[0].detail().contains("not a building"));
-        assert!(wrong.failures[1].detail().contains("not the buildings theme"));
+        assert!(
+            wrong.failures[1]
+                .detail()
+                .contains("not the buildings theme")
+        );
 
         // missing or blank id rejected
         let blank_ids = parse_overture_buildings(
@@ -725,7 +738,10 @@ mod tests {
             &OvertureParseOptions::default(),
         )
         .unwrap();
-        assert_eq!(weird.candidates[0].roof.as_ref().unwrap().shape, RoofShape::Other);
+        assert_eq!(
+            weird.candidates[0].roof.as_ref().unwrap().shape,
+            RoofShape::Other
+        );
 
         let low_ridge = parse_overture_buildings(
             &json!([row(

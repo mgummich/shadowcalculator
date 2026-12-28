@@ -63,6 +63,23 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "opensun"
+version = "0.1.0"
+dependencies = [
+ "opensun-analysis",
+ "opensun-data-model",
+ "opensun-geometry",
+ "opensun-provider-cityjson",
+ "opensun-provider-osm",
+ "opensun-provider-overture",
+ "opensun-shadow-cpu",
+ "opensun-shadow-gpu",
+ "opensun-solar",
+ "opensun-terrain",
+ "serde_json",
+]
+
+[[package]]
 name = "opensun-analysis"
 version = "0.1.0"
 dependencies = [

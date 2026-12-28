@@ -14,7 +14,11 @@ fn bad<T>(detail: impl Into<String>) -> OpenSunResult<T> {
 
 fn non_blank_str(v: Option<&Value>) -> Option<String> {
     let s = v?.as_str()?.trim();
-    if s.is_empty() { None } else { Some(s.to_string()) }
+    if s.is_empty() {
+        None
+    } else {
+        Some(s.to_string())
+    }
 }
 
 fn finite_num(v: Option<&Value>) -> Option<f64> {
@@ -61,7 +65,10 @@ fn parse_positions(v: &Value, at: &str) -> OpenSunResult<Vec<Position>> {
 fn parse_ring(v: &Value, at: &str) -> OpenSunResult<Vec<Position>> {
     let ring = parse_positions(v, at)?;
     if ring.len() < 4 {
-        return bad(format!("{at}: ring needs >= 4 positions, got {}", ring.len()));
+        return bad(format!(
+            "{at}: ring needs >= 4 positions, got {}",
+            ring.len()
+        ));
     }
     let first = &ring[0];
     let last = &ring[ring.len() - 1];
@@ -109,20 +116,29 @@ pub fn parse_footprint_value(input: &Value, at: &str) -> OpenSunResult<Footprint
         }
         Some("MultiPolygon") => {
             let Some(arr) = coords.as_array() else {
-                return bad(format!("{at}.coordinates: MultiPolygon needs at least one polygon"));
+                return bad(format!(
+                    "{at}.coordinates: MultiPolygon needs at least one polygon"
+                ));
             };
             if arr.is_empty() {
-                return bad(format!("{at}.coordinates: MultiPolygon needs at least one polygon"));
+                return bad(format!(
+                    "{at}.coordinates: MultiPolygon needs at least one polygon"
+                ));
             }
             let mut polys = Vec::with_capacity(arr.len());
             for (i, poly) in arr.iter().enumerate() {
-                polys.push(parse_polygon_rings(poly, &format!("{at}.coordinates[{i}]"))?);
+                polys.push(parse_polygon_rings(
+                    poly,
+                    &format!("{at}.coordinates[{i}]"),
+                )?);
             }
             Ok(Footprint::MultiPolygon(polys))
         }
         _ => bad(format!(
             "{at}: unsupported geometry type {}",
-            obj.get("type").map(|v| v.to_string()).unwrap_or_else(|| "undefined".to_string())
+            obj.get("type")
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "undefined".to_string())
         )),
     }
 }
@@ -133,7 +149,10 @@ pub fn parse_geometry_value(input: &Value, at: &str) -> OpenSunResult<Geometry> 
     };
     let coords = obj.get("coordinates").unwrap_or(&Value::Null);
     match obj.get("type").and_then(Value::as_str) {
-        Some("Point") => Ok(Geometry::Point(parse_position(coords, &format!("{at}.coordinates"))?)),
+        Some("Point") => Ok(Geometry::Point(parse_position(
+            coords,
+            &format!("{at}.coordinates"),
+        )?)),
         Some("LineString") => {
             let ps = parse_positions(coords, &format!("{at}.coordinates"))?;
             if ps.len() < 2 {
@@ -155,7 +174,10 @@ fn parse_source(v: Option<&Value>, at: &str) -> OpenSunResult<Source> {
     let Some(source_id) = non_blank_str(obj.get("sourceId")) else {
         return bad(format!("{at}.sourceId: missing"));
     };
-    Ok(Source { provider, source_id })
+    Ok(Source {
+        provider,
+        source_id,
+    })
 }
 
 fn parse_day_of_year(v: &Value, at: &str) -> OpenSunResult<u16> {
@@ -166,7 +188,10 @@ fn parse_day_of_year(v: &Value, at: &str) -> OpenSunResult<u16> {
         return bad(format!("{at}: day-of-year must be an integer"));
     }
     if !(1.0..=366.0).contains(&n) {
-        return bad(format!("{at}: day-of-year {} out of range 1..366", n as i64));
+        return bad(format!(
+            "{at}: day-of-year {} out of range 1..366",
+            n as i64
+        ));
     }
     Ok(n as u16)
 }
@@ -235,7 +260,9 @@ pub fn parse_vegetation_obstacle(
         &format!("vegetation[{id}].geometry"),
     )?;
     let Some(base_height) = finite_num(obj.get("baseHeight")) else {
-        return bad(format!("vegetation[{id}].baseHeight: missing or non-finite"));
+        return bad(format!(
+            "vegetation[{id}].baseHeight: missing or non-finite"
+        ));
     };
     let Some(top_height) = finite_num(obj.get("topHeight")) else {
         return bad(format!("vegetation[{id}].topHeight: missing or non-finite"));
@@ -249,7 +276,9 @@ pub fn parse_vegetation_obstacle(
         return bad(format!("vegetation[{id}].transmission: missing"));
     };
     let Some(direct) = finite_num(trans_obj.get("direct")) else {
-        return bad(format!("vegetation[{id}].transmission.direct: missing or non-finite"));
+        return bad(format!(
+            "vegetation[{id}].transmission.direct: missing or non-finite"
+        ));
     };
     if !(0.0..=1.0).contains(&direct) {
         return bad(format!(
@@ -279,7 +308,7 @@ pub fn parse_vegetation_obstacle(
             None => {
                 return bad(format!(
                     "vegetation[{id}].crownDiameterMetres: must be a positive finite number"
-                ))
+                ));
             }
         },
     };
@@ -304,7 +333,7 @@ pub fn parse_vegetation_obstacle(
                 _ => {
                     return bad(format!(
                         "vegetation[{id}].phenology: leafOnStart and leafOnEnd must be given together"
-                    ))
+                    ));
                 }
             }
         }
@@ -344,7 +373,9 @@ mod tests {
 
     #[test]
     fn validates_all_six_height_qualities_incl_derived() {
-        for hq in ["surveyed", "explicit", "derived", "levels", "inferred", "default"] {
+        for hq in [
+            "surveyed", "explicit", "derived", "levels", "inferred", "default",
+        ] {
             let v = json!({
                 "id": "b1",
                 "footprint": {
@@ -374,7 +405,12 @@ mod tests {
             "heightQuality": "explicit",
             "source": { "provider": "osm", "sourceId": "1" }
         });
-        assert!(parse_building_obstacle(&unclosed).unwrap_err().detail().contains("not closed"));
+        assert!(
+            parse_building_obstacle(&unclosed)
+                .unwrap_err()
+                .detail()
+                .contains("not closed")
+        );
 
         let two_distinct = json!({
             "id": "b1",
@@ -387,7 +423,12 @@ mod tests {
             "heightQuality": "explicit",
             "source": { "provider": "osm", "sourceId": "1" }
         });
-        assert!(parse_building_obstacle(&two_distinct).unwrap_err().detail().contains("distinct"));
+        assert!(
+            parse_building_obstacle(&two_distinct)
+                .unwrap_err()
+                .detail()
+                .contains("distinct")
+        );
     }
 
     #[test]
@@ -405,7 +446,13 @@ mod tests {
             "leafType": "broadleaved"
         });
         let parsed = parse_vegetation_obstacle(&veg, None).unwrap();
-        assert_eq!(parsed.phenology, Some(PhenologyWindow { leaf_on_start: 300, leaf_on_end: 110 }));
+        assert_eq!(
+            parsed.phenology,
+            Some(PhenologyWindow {
+                leaf_on_start: 300,
+                leaf_on_end: 110
+            })
+        );
         assert_eq!(parsed.kind, Some(VegetationKind::Tree));
         assert_eq!(parsed.crown_diameter_metres, Some(6.0));
 

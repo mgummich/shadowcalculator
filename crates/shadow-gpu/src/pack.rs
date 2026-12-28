@@ -325,7 +325,9 @@ fn pack_polygon_rings_to_raw_prism(
     let ground = ground_at(terrain, anchor[0], anchor[1])?;
     let outer = to_ring_enu(origin, outer_positions)?;
     if outer.len() < 3 {
-        return Err(Failure::malformed("polygon outer ring has fewer than 3 vertices"));
+        return Err(Failure::malformed(
+            "polygon outer ring has fewer than 3 vertices",
+        ));
     }
     let mut all_rings = Vec::with_capacity(rings.len());
     all_rings.push(outer);
@@ -570,9 +572,7 @@ fn resample_dem_to_enu(
 
     let native_res = grid_pixel_resolution_metres(grid, center_lat);
     let min_intervals = f64::from(MAX_RESAMPLED_DEM_DIM - 2);
-    let step_m = (native_res * 0.5)
-        .max(1.0)
-        .max(max_span / min_intervals);
+    let step_m = (native_res * 0.5).max(1.0).max(max_span / min_intervals);
 
     let cols = (((span_e / step_m).ceil() as u32) + 1).clamp(2, MAX_RESAMPLED_DEM_DIM);
     let rows = (((span_n / step_m).ceil() as u32) + 1).clamp(2, MAX_RESAMPLED_DEM_DIM);

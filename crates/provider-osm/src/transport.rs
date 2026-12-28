@@ -310,7 +310,8 @@ mod tests {
             }
         );
 
-        let t400 = StubTransport::new(|_, _, _| ok_response("line 3: parse error: ')' expected", 400));
+        let t400 =
+            StubTransport::new(|_, _, _| ok_response("line 3: parse error: ')' expected", 400));
         let err400 = block_on(fetch_overpass(&t400, &sample_bbox(), None, None)).unwrap_err();
         assert!(err400.detail().contains("parse error"));
 
@@ -381,8 +382,9 @@ mod tests {
         assert!(err_remark.detail().contains("Query timed out"));
 
         // network failure
-        let t_net =
-            StubTransport::new(|_, _, _| Err(OverpassFetchError::Network("fetch failed".to_string())));
+        let t_net = StubTransport::new(|_, _, _| {
+            Err(OverpassFetchError::Network("fetch failed".to_string()))
+        });
         let err_net = block_on(fetch_overpass(&t_net, &sample_bbox(), None, None)).unwrap_err();
         assert!(err_net.detail().contains("fetch failed"));
     }

@@ -236,13 +236,7 @@ pub fn spatial_exposure_grid(
 
             for &resolved in &daytime_samples {
                 let v = visibility_sample_only(
-                    &prepared,
-                    origin,
-                    ground_m,
-                    &observer,
-                    resolved,
-                    svf_pair,
-                    terrain,
+                    &prepared, origin, ground_m, &observer, resolved, svf_pair, terrain,
                 )?;
                 collector.record_all(v.limitations);
                 if v.sunny {

@@ -51,9 +51,9 @@ pub fn build_attribution(sources: &[SourceInfo]) -> Vec<Credit> {
     ];
 
     let is_loaded_buildings = |pred: &dyn Fn(&SourceInfo) -> bool| -> bool {
-        sources.iter().any(|s| {
-            s.kind == SourceKind::Buildings && s.status == SourceStatus::Loaded && pred(s)
-        })
+        sources
+            .iter()
+            .any(|s| s.kind == SourceKind::Buildings && s.status == SourceStatus::Loaded && pred(s))
     };
 
     let overture_loaded = is_loaded_buildings(&|s| {
@@ -140,7 +140,11 @@ mod tests {
         );
 
         let ov_only = build_attribution(std::slice::from_ref(&ov));
-        assert!(ov_only.iter().any(|c| c.label.contains("Overture Maps Foundation")));
+        assert!(
+            ov_only
+                .iter()
+                .any(|c| c.label.contains("Overture Maps Foundation"))
+        );
         assert_eq!(
             ov_only
                 .iter()
@@ -150,7 +154,11 @@ mod tests {
         );
 
         let merged = build_attribution(&[osm, ov]);
-        assert!(merged.iter().any(|c| c.label.contains("Overture Maps Foundation")));
+        assert!(
+            merged
+                .iter()
+                .any(|c| c.label.contains("Overture Maps Foundation"))
+        );
         assert_eq!(
             merged
                 .iter()
@@ -185,12 +193,9 @@ mod tests {
         };
 
         let credits = build_attribution(&[cj, failed_osm, dem]);
-        assert!(
-            credits
-                .iter()
-                .any(|c| c.label == "CityJSON dataset: Munich LoD2 (per-dataset terms)"
-                    && c.href == "https://www.cityjson.org/specs/")
-        );
+        assert!(credits.iter().any(|c| c.label
+            == "CityJSON dataset: Munich LoD2 (per-dataset terms)"
+            && c.href == "https://www.cityjson.org/specs/"));
         assert!(
             !credits
                 .iter()

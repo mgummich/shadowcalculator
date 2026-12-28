@@ -64,7 +64,14 @@ fn verify_all(root: &Path) -> Result<(), String> {
     let cargo = find_rustup_cargo();
     run_cmd(
         &cargo,
-        &["clippy", "--workspace", "--all-targets", "--", "-D", "warnings"],
+        &[
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ],
         root,
     )?;
     run_cmd(

@@ -217,8 +217,11 @@ fn derive_footprint(
         let mut best: Option<Vec<Vec<Position>>> = None;
         let mut best_area = -1.0_f64;
         for (i, surface) in candidates.iter().enumerate() {
-            let rings =
-                surface_to_polygon_rings(surface, vertices, &format!("{obj_id}.groundCandidate[{i}]"))?;
+            let rings = surface_to_polygon_rings(
+                surface,
+                vertices,
+                &format!("{obj_id}.groundCandidate[{i}]"),
+            )?;
             let area = ring_area(&rings[0]);
             if area > best_area {
                 best_area = area;
@@ -530,8 +533,9 @@ fn process_object(
     }
 
     let Some(range) = z_range(&selected.surfaces, doc.vertices) else {
-        out.failures
-            .push(Failure::malformed(format!("{id}: geometry has no vertices")));
+        out.failures.push(Failure::malformed(format!(
+            "{id}: geometry has no vertices"
+        )));
         return;
     };
 
@@ -1141,7 +1145,14 @@ mod tests {
         let mut pitched_lod1 = pitched_roof_doc();
         pitched_lod1["CityObjects"]["pitched-1"]["geometry"][0]["lod"] = json!("1.3");
         let r_lod1 = parse_cityjson(&pitched_lod1, &CityJsonParseOptions::default()).unwrap();
-        assert!(r_lod1.candidates[0].roof.as_ref().unwrap().faces_3d.is_empty());
+        assert!(
+            r_lod1.candidates[0]
+                .roof
+                .as_ref()
+                .unwrap()
+                .faces_3d
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1235,7 +1246,11 @@ mod tests {
         let r_orphan = parse_cityjson(&orphan_doc, &CityJsonParseOptions::default()).unwrap();
         assert!(r_orphan.candidates.is_empty());
         assert_eq!(r_orphan.failures.len(), 1);
-        assert!(r_orphan.failures[0].detail().contains("no resolvable parent"));
+        assert!(
+            r_orphan.failures[0]
+                .detail()
+                .contains("no resolvable parent")
+        );
     }
 
     #[test]
@@ -1431,10 +1446,9 @@ mod tests {
             "http://www.opengis.net/def/crs/OGC/1.3/CRS84",
         ] {
             let mut doc = box_doc();
-            doc.as_object_mut().unwrap().insert(
-                "metadata".to_string(),
-                json!({ "referenceSystem": crs }),
-            );
+            doc.as_object_mut()
+                .unwrap()
+                .insert("metadata".to_string(), json!({ "referenceSystem": crs }));
             assert!(parse_cityjson(&doc, &CityJsonParseOptions::default()).is_ok());
         }
 
@@ -1453,10 +1467,10 @@ mod tests {
 
         // Non-string referenceSystem and malformed transform must fail as malformed-input
         let mut bad_ref_type = box_doc();
-        bad_ref_type.as_object_mut().unwrap().insert(
-            "metadata".to_string(),
-            json!({ "referenceSystem": 4326 }),
-        );
+        bad_ref_type
+            .as_object_mut()
+            .unwrap()
+            .insert("metadata".to_string(), json!({ "referenceSystem": 4326 }));
         assert_eq!(
             parse_cityjson(&bad_ref_type, &CityJsonParseOptions::default())
                 .unwrap_err()
@@ -1649,7 +1663,8 @@ mod tests {
                 }
             }
         });
-        let bad_utm_err = parse_cityjson(&bad_utm_doc, &CityJsonParseOptions::default()).unwrap_err();
+        let bad_utm_err =
+            parse_cityjson(&bad_utm_doc, &CityJsonParseOptions::default()).unwrap_err();
         assert_eq!(bad_utm_err.kind_str(), "malformed-input");
 
         // EPSG:7415 and EPSG:27700 rejected as unsupported-capability

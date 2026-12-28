@@ -58,11 +58,7 @@ fn validate_svf_options(options: SkyViewOptions) -> OpenSunResult<()> {
     Ok(())
 }
 
-fn building_blocks_ray(
-    prepared: &PreparedScene,
-    origin: Vec3,
-    dir: Vec3,
-) -> bool {
+fn building_blocks_ray(prepared: &PreparedScene, origin: Vec3, dir: Vec3) -> bool {
     for b in &prepared.buildings {
         if b.prisms
             .iter()
@@ -71,7 +67,10 @@ fn building_blocks_ray(
             return true;
         }
         if let Some((mesh, eaves_u)) = &b.roof_mesh
-            && matches!(ray_vs_roof_mesh(origin, dir, mesh, *eaves_u), RayHit::Hit { .. })
+            && matches!(
+                ray_vs_roof_mesh(origin, dir, mesh, *eaves_u),
+                RayHit::Hit { .. }
+            )
         {
             return true;
         }
@@ -328,7 +327,14 @@ mod tests {
         ring
     }
 
-    fn wall_building(id: &str, e0: f64, e1: f64, n0: f64, n1: f64, height: f64) -> BuildingObstacle {
+    fn wall_building(
+        id: &str,
+        e0: f64,
+        e1: f64,
+        n0: f64,
+        n1: f64,
+        height: f64,
+    ) -> BuildingObstacle {
         BuildingObstacle {
             id: id.to_string(),
             footprint: Footprint::Polygon(vec![rect(e0, e1, n0, n1)]),

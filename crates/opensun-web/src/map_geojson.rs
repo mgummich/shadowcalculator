@@ -1,10 +1,12 @@
 //! Display-edge GeoJSON builders and MapLibre paint expressions.
-//! Pure data shaping over [`Scene`](opensun_data_model::Scene) and [`SceneShadows`](opensun_shadow_cpu::SceneShadows).
+//! Pure data shaping over [`Scene`](opensun_data_model::Scene) and [`SceneShadows`].
 
 use opensun_data_model::{
     BuildingObstacle, DataQualityLevel, Geometry, HeightQuality, SceneOrigin, VegetationObstacle,
 };
-use opensun_geometry::{LonLatDeg, PolygonWithHoles, PrismShadow, ShadowSkipReason, Vec2, enu_to_lon_lat};
+use opensun_geometry::{
+    LonLatDeg, PolygonWithHoles, PrismShadow, ShadowSkipReason, Vec2, enu_to_lon_lat,
+};
 use opensun_shadow_cpu::{SceneShadows, SpatialGridResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -385,11 +387,20 @@ mod tests {
                 .find(|f| f["properties"]["id"] == id)
                 .unwrap();
             (
-                f["properties"]["qualityClass"].as_str().unwrap().to_string(),
-                f["properties"]["qualityLabel"].as_str().unwrap().to_string(),
+                f["properties"]["qualityClass"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+                f["properties"]["qualityLabel"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
             )
         };
-        assert_eq!(by_id("q-authoritative"), ("authoritative".into(), "A".into()));
+        assert_eq!(
+            by_id("q-authoritative"),
+            ("authoritative".into(), "A".into())
+        );
         assert_eq!(by_id("q-derived"), ("derived".into(), "D".into()));
         assert_eq!(by_id("q-conflict"), ("conflict".into(), "C".into()));
         assert_eq!(by_id("q-default"), ("inferred-default".into(), "I".into()));

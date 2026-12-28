@@ -182,7 +182,8 @@ fn tied_by_cross_ref(members: &[BuildingCandidate]) -> bool {
 fn merge_sources(members: &[BuildingCandidate]) -> Vec<DataSourceRef> {
     let mut seen = BTreeMap::new();
     for c in members {
-        seen.entry(c.source.key()).or_insert_with(|| c.source.clone());
+        seen.entry(c.source.key())
+            .or_insert_with(|| c.source.clone());
     }
     seen.into_values().collect()
 }
@@ -193,7 +194,10 @@ fn fallback_height(members: &[BuildingCandidate], metres: f64) -> HeightResult {
         method: HeightMethod::FallbackConstant,
         quality: DataQualityResult {
             level: DataQualityLevel::Default,
-            issues: vec![DataQualityIssue::MissingHeight, DataQualityIssue::DefaultHeight],
+            issues: vec![
+                DataQualityIssue::MissingHeight,
+                DataQualityIssue::DefaultHeight,
+            ],
             sources: merge_sources(members),
             assumptions: vec![format!(
                 "no provider stated a height; blanket {metres} m default applied during selection"
@@ -398,7 +402,10 @@ pub fn conflate_buildings(
 
     let mut footprints = BTreeMap::new();
     for c in &candidates {
-        footprints.insert(c.candidate_id.clone(), to_metric_footprint(origin, &c.footprint));
+        footprints.insert(
+            c.candidate_id.clone(),
+            to_metric_footprint(origin, &c.footprint),
+        );
     }
 
     let mut index_by_source = BTreeMap::new();

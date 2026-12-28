@@ -22,7 +22,9 @@ pub use irradiance::{
 };
 
 use serde::{Deserialize, Serialize};
-use spa_tables::{B0, B1, L0, L1, L2, L3, L4, L5, NUTATION_ABCD, NUTATION_YTERMS, R0, R1, R2, R3, R4};
+use spa_tables::{
+    B0, B1, L0, L1, L2, L3, L4, L5, NUTATION_ABCD, NUTATION_YTERMS, R0, R1, R2, R3, R4,
+};
 use std::f64::consts::PI;
 
 const DEG: f64 = PI / 180.0;
@@ -190,7 +192,8 @@ pub fn delta_t(year: i32, month: i32) -> f64 {
     }
     if year >= 1986 {
         let t = y - 2000.0;
-        return 63.86 + 0.3345 * t - 0.060374 * t.powi(2) + 0.0017275 * t.powi(3)
+        return 63.86 + 0.3345 * t - 0.060374 * t.powi(2)
+            + 0.0017275 * t.powi(3)
             + 0.000651814 * t.powi(4)
             + 0.00002373599 * t.powi(5);
     }
@@ -300,15 +303,13 @@ fn topocentric(lat: f64, lon: f64, g: &Geocentric) -> (f64, f64) {
     let uu = (0.99664719 * phi.tan()).atan();
     let x_term = uu.cos();
     let y_term = 0.99664719 * uu.sin();
-    let d_alpha = (-x_term * xi.sin() * h.sin())
-        .atan2(delta_r.cos() - x_term * xi.sin() * h.cos());
+    let d_alpha = (-x_term * xi.sin() * h.sin()).atan2(delta_r.cos() - x_term * xi.sin() * h.cos());
     let delta_prime = ((delta_r.sin() - y_term * xi.sin()) * d_alpha.cos())
         .atan2(delta_r.cos() - x_term * xi.sin() * h.cos());
     let h_prime = h - d_alpha;
 
-    let elevation = (phi.sin() * delta_prime.sin()
-        + phi.cos() * delta_prime.cos() * h_prime.cos())
-    .asin();
+    let elevation =
+        (phi.sin() * delta_prime.sin() + phi.cos() * delta_prime.cos() * h_prime.cos()).asin();
     let gamma = h_prime
         .sin()
         .atan2(h_prime.cos() * phi.sin() - delta_prime.tan() * phi.cos());
@@ -391,19 +392,48 @@ mod tests {
     #[test]
     fn conventions_and_vectors() {
         let samples = [
-            SunPositionInput { latitude: 0.0, longitude: 0.0, timestamp: 1_710_936_000_000.0 },
-            SunPositionInput { latitude: 69.6492, longitude: 18.9553, timestamp: 1_718_928_000_000.0 },
-            SunPositionInput { latitude: -33.8688, longitude: 151.2093, timestamp: 1_734_746_400_000.0 },
-            SunPositionInput { latitude: 47.999, longitude: 7.8421, timestamp: 1_709_206_200_000.0 },
-            SunPositionInput { latitude: -54.8019, longitude: -68.303, timestamp: 1_916_323_200_000.0 },
-            SunPositionInput { latitude: 89.5, longitude: -170.0, timestamp: 2_540_527_200_000.0 },
+            SunPositionInput {
+                latitude: 0.0,
+                longitude: 0.0,
+                timestamp: 1_710_936_000_000.0,
+            },
+            SunPositionInput {
+                latitude: 69.6492,
+                longitude: 18.9553,
+                timestamp: 1_718_928_000_000.0,
+            },
+            SunPositionInput {
+                latitude: -33.8688,
+                longitude: 151.2093,
+                timestamp: 1_734_746_400_000.0,
+            },
+            SunPositionInput {
+                latitude: 47.999,
+                longitude: 7.8421,
+                timestamp: 1_709_206_200_000.0,
+            },
+            SunPositionInput {
+                latitude: -54.8019,
+                longitude: -68.303,
+                timestamp: 1_916_323_200_000.0,
+            },
+            SunPositionInput {
+                latitude: 89.5,
+                longitude: -170.0,
+                timestamp: 2_540_527_200_000.0,
+            },
         ];
         for s in samples {
             let p = get_sun_position(s);
             assert!(p.azimuth >= 0.0 && p.azimuth < 2.0 * PI);
             assert!(p.altitude.abs() <= PI / 2.0);
-            let enu_norm = (p.direction_enu.e.powi(2) + p.direction_enu.n.powi(2) + p.direction_enu.u.powi(2)).sqrt();
-            let ecef_norm = (p.direction_ecef.x.powi(2) + p.direction_ecef.y.powi(2) + p.direction_ecef.z.powi(2)).sqrt();
+            let enu_norm =
+                (p.direction_enu.e.powi(2) + p.direction_enu.n.powi(2) + p.direction_enu.u.powi(2))
+                    .sqrt();
+            let ecef_norm = (p.direction_ecef.x.powi(2)
+                + p.direction_ecef.y.powi(2)
+                + p.direction_ecef.z.powi(2))
+            .sqrt();
             assert!((enu_norm - 1.0).abs() < 1e-12);
             assert!((ecef_norm - 1.0).abs() < 1e-12);
             assert!((p.direction_enu.u - p.altitude.sin()).abs() < 1e-12);
@@ -445,9 +475,37 @@ mod tests {
 
     #[test]
     fn rejects_invalid_inputs() {
-        assert!(try_get_sun_position(SunPositionInput { latitude: 91.0, longitude: 0.0, timestamp: 0.0 }).is_err());
-        assert!(try_get_sun_position(SunPositionInput { latitude: -90.001, longitude: 0.0, timestamp: 0.0 }).is_err());
-        assert!(try_get_sun_position(SunPositionInput { latitude: f64::NAN, longitude: 0.0, timestamp: 0.0 }).is_err());
-        assert!(try_get_sun_position(SunPositionInput { latitude: 0.0, longitude: f64::INFINITY, timestamp: 0.0 }).is_err());
+        assert!(
+            try_get_sun_position(SunPositionInput {
+                latitude: 91.0,
+                longitude: 0.0,
+                timestamp: 0.0
+            })
+            .is_err()
+        );
+        assert!(
+            try_get_sun_position(SunPositionInput {
+                latitude: -90.001,
+                longitude: 0.0,
+                timestamp: 0.0
+            })
+            .is_err()
+        );
+        assert!(
+            try_get_sun_position(SunPositionInput {
+                latitude: f64::NAN,
+                longitude: 0.0,
+                timestamp: 0.0
+            })
+            .is_err()
+        );
+        assert!(
+            try_get_sun_position(SunPositionInput {
+                latitude: 0.0,
+                longitude: f64::INFINITY,
+                timestamp: 0.0
+            })
+            .is_err()
+        );
     }
 }

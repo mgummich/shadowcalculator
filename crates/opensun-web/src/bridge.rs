@@ -234,8 +234,8 @@ impl GpuGridExecutor for BrowserGpuExecutor {
         .await;
 
         if !js_bool(&res, "ok") {
-            let msg = js_string(&res, "error")
-                .unwrap_or_else(|| "WebGPU execution failed".to_string());
+            let msg =
+                js_string(&res, "error").unwrap_or_else(|| "WebGPU execution failed".to_string());
             return Err(msg);
         }
         let val = js_sys::Reflect::get(&res, &JsValue::from_str("outF32"))

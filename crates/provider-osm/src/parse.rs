@@ -68,7 +68,12 @@ fn is_building(tags: &Tags) -> bool {
         || tags.get("building:part").is_some_and(|v| v != "no")
 }
 
-fn push_parsed<T>(result: OpenSunResult<T>, into: &mut Vec<T>, failures: &mut Vec<Failure>, source: &str) {
+fn push_parsed<T>(
+    result: OpenSunResult<T>,
+    into: &mut Vec<T>,
+    failures: &mut Vec<Failure>,
+    source: &str,
+) {
     match result {
         Ok(val) => into.push(val),
         Err(Failure::MalformedInput { detail, .. }) => {
@@ -88,7 +93,8 @@ fn building_from(
     let resolved = match resolve_building_height(tags, options) {
         Ok(r) => r,
         Err(reason) => {
-            sink.failures.push(Failure::malformed_with_source(reason, id));
+            sink.failures
+                .push(Failure::malformed_with_source(reason, id));
             return;
         }
     };
@@ -105,11 +111,10 @@ fn building_from(
         return;
     }
 
-    let top = resolved
-        .top
-        .unwrap_or_else(|| fallback_top(tags, options));
+    let top = resolved.top.unwrap_or_else(|| fallback_top(tags, options));
     if let Some(invalid) = validate_top(&top, resolved.base_height) {
-        sink.failures.push(Failure::malformed_with_source(invalid, id));
+        sink.failures
+            .push(Failure::malformed_with_source(invalid, id));
         return;
     }
 
@@ -201,25 +206,29 @@ fn parse_way(way: &OsmWay, index: &OsmIndex, options: &OsmParseOptions, sink: &m
     let line = match way_positions(way, index) {
         Ok(pos) => pos,
         Err(reason) => {
-            sink.failures.push(Failure::malformed_with_source(reason, &id));
+            sink.failures
+                .push(Failure::malformed_with_source(reason, &id));
             return;
         }
     };
-    let lat = line
-        .first()
-        .and_then(|p| p.get(1))
-        .copied()
-        .unwrap_or(0.0);
+    let lat = line.first().and_then(|p| p.get(1)).copied().unwrap_or(0.0);
 
     if is_building(&way.tags) {
         let ring = match close_ring(&line, &id) {
             Ok(r) => r,
             Err(reason) => {
-                sink.failures.push(Failure::malformed_with_source(reason, &id));
+                sink.failures
+                    .push(Failure::malformed_with_source(reason, &id));
                 return;
             }
         };
-        building_from(&id, &way.tags, Footprint::Polygon(vec![ring]), options, sink);
+        building_from(
+            &id,
+            &way.tags,
+            Footprint::Polygon(vec![ring]),
+            options,
+            sink,
+        );
         return;
     }
 
@@ -244,7 +253,8 @@ fn parse_way(way: &OsmWay, index: &OsmIndex, options: &OsmParseOptions, sink: &m
     let ring = match close_ring(&line, &id) {
         Ok(r) => r,
         Err(reason) => {
-            sink.failures.push(Failure::malformed_with_source(reason, &id));
+            sink.failures
+                .push(Failure::malformed_with_source(reason, &id));
             return;
         }
     };
@@ -324,7 +334,8 @@ fn parse_relation(
         let positions = match way_positions(way, index) {
             Ok(p) => p,
             Err(reason) => {
-                sink.failures.push(Failure::malformed_with_source(reason, &id));
+                sink.failures
+                    .push(Failure::malformed_with_source(reason, &id));
                 return;
             }
         };
@@ -346,7 +357,8 @@ fn parse_relation(
     let outers = match stitch_rings(&outer_lines, &id) {
         Ok(o) => o,
         Err(reason) => {
-            sink.failures.push(Failure::malformed_with_source(reason, &id));
+            sink.failures
+                .push(Failure::malformed_with_source(reason, &id));
             return;
         }
     };
@@ -356,7 +368,8 @@ fn parse_relation(
         match stitch_rings(&inner_lines, &id) {
             Ok(i) => i,
             Err(reason) => {
-                sink.failures.push(Failure::malformed_with_source(reason, &id));
+                sink.failures
+                    .push(Failure::malformed_with_source(reason, &id));
                 return;
             }
         }
@@ -501,7 +514,10 @@ fn parse_elements(raw: &Value, options: &OsmParseOptions, sink: &mut Sink) -> Op
 }
 
 /// Overpass JSON -> legacy obstacles + per-feature failures (applies fallback building height).
-pub fn parse_overpass_json(raw: &Value, options: &OsmParseOptions) -> OpenSunResult<OsmParseResult> {
+pub fn parse_overpass_json(
+    raw: &Value,
+    options: &OsmParseOptions,
+) -> OpenSunResult<OsmParseResult> {
     let mut sink = Sink::new(Mode::Obstacles);
     parse_elements(raw, options, &mut sink)?;
     Ok(OsmParseResult {
@@ -608,7 +624,11 @@ mod tests {
         assert_close(parse_length_metres("12'6\"").unwrap(), 3.8100, 1e-6);
         assert_close(parse_length_metres("12' 6''").unwrap(), 3.8100, 1e-6);
         assert_close(parse_length_metres("12 ft 6 in").unwrap(), 3.8100, 1e-6);
-        assert_close(parse_length_metres("12 feet 6 inches").unwrap(), 3.8100, 1e-6);
+        assert_close(
+            parse_length_metres("12 feet 6 inches").unwrap(),
+            3.8100,
+            1e-6,
+        );
     }
 
     #[test]
@@ -749,8 +769,8 @@ mod tests {
         }
 
         // unknown type -> default constant
-        let unknown = &parse_building(json!({ "building": "yes" }), OsmParseOptions::default())
-            .buildings[0];
+        let unknown =
+            &parse_building(json!({ "building": "yes" }), OsmParseOptions::default()).buildings[0];
         assert_eq!(unknown.roof_height, 8.0);
         assert_eq!(unknown.height_quality, HeightQuality::Default);
 
@@ -806,7 +826,8 @@ mod tests {
         // closes an unclosed building way
         let mut els = square_nodes();
         els.push(way(10, &[1, 2, 3, 4], Some(json!({ "building": "yes" }))));
-        let r = parse_overpass_json(&json!({ "elements": els }), &OsmParseOptions::default()).unwrap();
+        let r =
+            parse_overpass_json(&json!({ "elements": els }), &OsmParseOptions::default()).unwrap();
         let Footprint::Polygon(rings) = &r.buildings[0].footprint else {
             panic!("expected Polygon");
         };
@@ -922,7 +943,11 @@ mod tests {
 
         // does not emit member ways twice when consumed by multipolygon
         let mut consumed_els = square_nodes();
-        consumed_els.push(way(10, &[1, 2, 3, 4, 1], Some(json!({ "building": "yes" }))));
+        consumed_els.push(way(
+            10,
+            &[1, 2, 3, 4, 1],
+            Some(json!({ "building": "yes" })),
+        ));
         consumed_els.push(relation(
             20,
             json!([{ "type": "way", "ref": 10, "role": "outer" }]),
@@ -983,7 +1008,11 @@ mod tests {
         });
         let r = parse_overpass_json(&nested_rel, &OsmParseOptions::default()).unwrap();
         assert!(r.buildings.is_empty());
-        assert!(r.failures[0].detail().contains("nested relations unsupported"));
+        assert!(
+            r.failures[0]
+                .detail()
+                .contains("nested relations unsupported")
+        );
 
         // fails multipolygon whose rings do not close
         let unclosed_rel = json!({
@@ -1080,8 +1109,11 @@ mod tests {
         let mut line_els = square_nodes();
         line_els.push(way(10, &[1, 2, 3], Some(json!({ "natural": "tree_row" }))));
         line_els.push(way(11, &[1, 4], Some(json!({ "barrier": "hedge" }))));
-        let r = parse_overpass_json(&json!({ "elements": line_els }), &OsmParseOptions::default())
-            .unwrap();
+        let r = parse_overpass_json(
+            &json!({ "elements": line_els }),
+            &OsmParseOptions::default(),
+        )
+        .unwrap();
         assert_eq!(r.vegetation[0].geometry.geometry_type_name(), "LineString");
         assert_eq!(r.vegetation[1].geometry.geometry_type_name(), "LineString");
         assert_eq!(r.vegetation[0].top_height, 10.0);
@@ -1095,8 +1127,11 @@ mod tests {
             "leaf_type": "needleleaved",
             "height": "22"
         })));
-        let r = parse_overpass_json(&json!({ "elements": wood_els }), &OsmParseOptions::default())
-            .unwrap();
+        let r = parse_overpass_json(
+            &json!({ "elements": wood_els }),
+            &OsmParseOptions::default(),
+        )
+        .unwrap();
         assert_eq!(r.vegetation[0].geometry.geometry_type_name(), "Polygon");
         assert_eq!(r.vegetation[0].top_height, 22.0);
         assert_eq!(r.vegetation[0].transmission.direct, 0.03);
@@ -1192,17 +1227,13 @@ mod tests {
 
         // JS Object.prototype names ("constructor", "toString", "__proto__") must not match building types
         for proto_key in ["constructor", "toString", "__proto__"] {
-            let cand = &parse_candidates(
-                json!({ "building": proto_key }),
-                OsmParseOptions::default(),
-            )
-            .candidates[0];
+            let cand =
+                &parse_candidates(json!({ "building": proto_key }), OsmParseOptions::default())
+                    .candidates[0];
             assert!(cand.height.is_none(), "proto_key={proto_key}");
-            let legacy = &parse_building(
-                json!({ "building": proto_key }),
-                OsmParseOptions::default(),
-            )
-            .buildings[0];
+            let legacy =
+                &parse_building(json!({ "building": proto_key }), OsmParseOptions::default())
+                    .buildings[0];
             assert_eq!(legacy.roof_height, 8.0);
             assert_eq!(legacy.height_quality, HeightQuality::Default);
         }

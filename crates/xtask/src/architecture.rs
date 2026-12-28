@@ -20,9 +20,18 @@ fn allowed_graph() -> BTreeMap<&'static str, BTreeSet<&'static str>> {
     m.insert("opensun-data-model", BTreeSet::from([]));
     m.insert("opensun-geometry", BTreeSet::from([]));
     m.insert("opensun-solar", BTreeSet::from([]));
-    m.insert("opensun-provider-osm", BTreeSet::from(["opensun-data-model"]));
-    m.insert("opensun-provider-overture", BTreeSet::from(["opensun-data-model"]));
-    m.insert("opensun-provider-cityjson", BTreeSet::from(["opensun-data-model"]));
+    m.insert(
+        "opensun-provider-osm",
+        BTreeSet::from(["opensun-data-model"]),
+    );
+    m.insert(
+        "opensun-provider-overture",
+        BTreeSet::from(["opensun-data-model"]),
+    );
+    m.insert(
+        "opensun-provider-cityjson",
+        BTreeSet::from(["opensun-data-model"]),
+    );
     m.insert(
         "opensun-terrain",
         BTreeSet::from(["opensun-data-model", "opensun-geometry"]),
@@ -85,6 +94,21 @@ fn allowed_graph() -> BTreeMap<&'static str, BTreeSet<&'static str>> {
             "opensun-terrain",
         ]),
     );
+    m.insert(
+        "opensun",
+        BTreeSet::from([
+            "opensun-analysis",
+            "opensun-data-model",
+            "opensun-geometry",
+            "opensun-provider-cityjson",
+            "opensun-provider-osm",
+            "opensun-provider-overture",
+            "opensun-shadow-cpu",
+            "opensun-shadow-gpu",
+            "opensun-solar",
+            "opensun-terrain",
+        ]),
+    );
     m.insert("xtask", BTreeSet::from([]));
     m
 }
@@ -100,6 +124,7 @@ pub fn check_architecture(root: &Path) -> Result<(), String> {
         .filter(|e| e.path().is_dir())
         .map(|e| e.path())
         .collect();
+    dirs.push(root.to_path_buf());
     dirs.sort();
 
     for dir in dirs {
@@ -110,7 +135,10 @@ pub fn check_architecture(root: &Path) -> Result<(), String> {
         let toml_text = fs::read_to_string(&cargo_toml_path)
             .map_err(|e| format!("read {}: {e}", cargo_toml_path.display()))?;
         let Some(pkg_name) = parse_package_name(&toml_text) else {
-            failures.push(format!("{}: missing package.name", rel(root, &cargo_toml_path)));
+            failures.push(format!(
+                "{}: missing package.name",
+                rel(root, &cargo_toml_path)
+            ));
             continue;
         };
         let Some(permitted) = allowed.get(pkg_name.as_str()) else {
@@ -124,7 +152,8 @@ pub fn check_architecture(root: &Path) -> Result<(), String> {
         let is_core = pkg_name != "opensun-web" && pkg_name != "xtask";
         let is_validation = pkg_name == "opensun-validation";
         for dep in parse_dependencies(&toml_text) {
-            if (dep.starts_with("opensun-") || dep == "xtask") && !permitted.contains(dep.as_str())
+            if (dep == "opensun" || dep.starts_with("opensun-") || dep == "xtask")
+                && !permitted.contains(dep.as_str())
             {
                 failures.push(format!("{pkg_name}: forbidden internal dependency `{dep}`"));
             }
@@ -148,7 +177,13 @@ pub fn check_architecture(root: &Path) -> Result<(), String> {
         }
     }
 
-    let e2e_dir = root.join("e2e");
+    for aux_dir in [root.join("examples"), root.join("tests")] {
+        if aux_dir.is_dir() {
+            scan_rust_dir(root, &aux_dir, "opensun", false, false, &mut failures);
+        }
+    }
+
+    let e2e_dir = root.join("tests").join("e2e");
     if e2e_dir.is_dir() {
         scan_e2e_dir(root, &e2e_dir, &mut failures);
     }
@@ -193,7 +228,9 @@ fn parse_dependencies(toml_text: &str) -> Vec<String> {
         }
         if trimmed.starts_with('[') && trimmed.ends_with(']') && !trimmed.starts_with("[[") {
             let header = trimmed[1..trimmed.len() - 1].trim();
-            if header == "dependencies"
+            if header.starts_with("workspace.") {
+                in_deps = false;
+            } else if header == "dependencies"
                 || header == "dev-dependencies"
                 || header == "build-dependencies"
                 || header.ends_with(".dependencies")
@@ -377,7 +414,14 @@ fn scan_rust_dir(
 
     for path in paths {
         if path.is_dir() {
-            scan_rust_dir(root, &path, pkg_name, check_determinism, check_stdout, failures);
+            scan_rust_dir(
+                root,
+                &path,
+                pkg_name,
+                check_determinism,
+                check_stdout,
+                failures,
+            );
             continue;
         }
         let Some(fname) = path.file_name().and_then(|s| s.to_str()) else {
@@ -388,7 +432,9 @@ fn scan_rust_dir(
         }
         let rel_path = rel(root, &path);
         if FORBIDDEN_CATCHALL_NAMES.contains(&fname) {
-            failures.push(format!("{rel_path}: forbidden catch-all module name `{fname}`"));
+            failures.push(format!(
+                "{rel_path}: forbidden catch-all module name `{fname}`"
+            ));
         }
 
         let Ok(code) = fs::read_to_string(&path) else {

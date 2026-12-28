@@ -52,11 +52,21 @@ pub fn project_prism_shadow(prism: &Prism, sun_dir: Vec3, plane_height: f64) -> 
     let mut pieces = vec![
         PolygonWithHoles {
             outer: shift(&prism.footprint.outer, base_offset),
-            holes: prism.footprint.holes.iter().map(|h| shift(h, base_offset)).collect(),
+            holes: prism
+                .footprint
+                .holes
+                .iter()
+                .map(|h| shift(h, base_offset))
+                .collect(),
         },
         PolygonWithHoles {
             outer: shift(&prism.footprint.outer, roof_offset),
-            holes: prism.footprint.holes.iter().map(|h| shift(h, roof_offset)).collect(),
+            holes: prism
+                .footprint
+                .holes
+                .iter()
+                .map(|h| shift(h, roof_offset))
+                .collect(),
         },
     ];
 
@@ -117,10 +127,19 @@ mod tests {
     #[test]
     fn enu_round_trip_sub_millimetre_at_1km() {
         let origins = [
-            LonLatDeg { lon: 13.4, lat: 52.5 },
+            LonLatDeg {
+                lon: 13.4,
+                lat: 52.5,
+            },
             LonLatDeg { lon: 0.0, lat: 0.0 },
-            LonLatDeg { lon: -70.6, lat: -33.5 },
-            LonLatDeg { lon: 15.6, lat: 78.2 },
+            LonLatDeg {
+                lon: -70.6,
+                lat: -33.5,
+            },
+            LonLatDeg {
+                lon: 15.6,
+                lat: 78.2,
+            },
         ];
         for origin in origins {
             for k in 0..16 {
@@ -176,14 +195,54 @@ mod tests {
         };
         // Sun at 45 deg due south -> ray points (0, -cos45, +sin45)
         let s = (PI / 4.0).sin();
-        let sun_dir = Vec3 { e: 0.0, n: -s, u: s };
-        assert!(matches!(ray_vs_prism(Vec3 { e: 0.0, n: 14.0, u: 0.0 }, sun_dir, &cube), RayHit::Hit { .. }));
-        assert_eq!(ray_vs_prism(Vec3 { e: 0.0, n: 16.0, u: 0.0 }, sun_dir, &cube), RayHit::Miss);
+        let sun_dir = Vec3 {
+            e: 0.0,
+            n: -s,
+            u: s,
+        };
+        assert!(matches!(
+            ray_vs_prism(
+                Vec3 {
+                    e: 0.0,
+                    n: 14.0,
+                    u: 0.0
+                },
+                sun_dir,
+                &cube
+            ),
+            RayHit::Hit { .. }
+        ));
+        assert_eq!(
+            ray_vs_prism(
+                Vec3 {
+                    e: 0.0,
+                    n: 16.0,
+                    u: 0.0
+                },
+                sun_dir,
+                &cube
+            ),
+            RayHit::Miss
+        );
         // Standing on roof looking up never self-occludes
-        assert_eq!(ray_vs_prism(Vec3 { e: 0.0, n: 0.0, u: 10.0 }, sun_dir, &cube), RayHit::Miss);
+        assert_eq!(
+            ray_vs_prism(
+                Vec3 {
+                    e: 0.0,
+                    n: 0.0,
+                    u: 10.0
+                },
+                sun_dir,
+                &cube
+            ),
+            RayHit::Miss
+        );
 
         let shadow = project_prism_shadow(&cube, sun_dir, 0.0);
         assert!(point_in_projected_shadow(&shadow, Vec2 { e: 0.0, n: 14.0 }));
-        assert!(!point_in_projected_shadow(&shadow, Vec2 { e: 0.0, n: 16.0 }));
+        assert!(!point_in_projected_shadow(
+            &shadow,
+            Vec2 { e: 0.0, n: 16.0 }
+        ));
     }
 }

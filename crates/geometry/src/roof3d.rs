@@ -322,16 +322,48 @@ mod tests {
     fn gabled_roof_mesh() -> RoofMesh {
         // 10 m x 10 m house [-5..5] x [-5..5], eaves at u = 3 m, E-W ridge along n = 0 at u = 9 m.
         let south_slope = vec![
-            Vec3 { e: -5.0, n: -5.0, u: 3.0 },
-            Vec3 { e: 5.0, n: -5.0, u: 3.0 },
-            Vec3 { e: 5.0, n: 0.0, u: 9.0 },
-            Vec3 { e: -5.0, n: 0.0, u: 9.0 },
+            Vec3 {
+                e: -5.0,
+                n: -5.0,
+                u: 3.0,
+            },
+            Vec3 {
+                e: 5.0,
+                n: -5.0,
+                u: 3.0,
+            },
+            Vec3 {
+                e: 5.0,
+                n: 0.0,
+                u: 9.0,
+            },
+            Vec3 {
+                e: -5.0,
+                n: 0.0,
+                u: 9.0,
+            },
         ];
         let north_slope = vec![
-            Vec3 { e: 5.0, n: 5.0, u: 3.0 },
-            Vec3 { e: -5.0, n: 5.0, u: 3.0 },
-            Vec3 { e: -5.0, n: 0.0, u: 9.0 },
-            Vec3 { e: 5.0, n: 0.0, u: 9.0 },
+            Vec3 {
+                e: 5.0,
+                n: 5.0,
+                u: 3.0,
+            },
+            Vec3 {
+                e: -5.0,
+                n: 5.0,
+                u: 3.0,
+            },
+            Vec3 {
+                e: -5.0,
+                n: 0.0,
+                u: 9.0,
+            },
+            Vec3 {
+                e: 5.0,
+                n: 0.0,
+                u: 9.0,
+            },
         ];
         build_roof_mesh(&[south_slope, north_slope])
     }
@@ -344,38 +376,98 @@ mod tests {
         // 1. Sun at 45 deg due South: flat eaves (3 m at n = +5) only reaches n = 8 m,
         //    whereas 9 m ridge at n = 0 casts shadow to n = 0 + 9 / tan(45°) = 9.0 m!
         let s = FRAC_PI_4.sin();
-        let sun_south = Vec3 { e: 0.0, n: -s, u: s };
+        let sun_south = Vec3 {
+            e: 0.0,
+            n: -s,
+            u: s,
+        };
         assert!(matches!(
-            ray_vs_roof_mesh(Vec3 { e: 0.0, n: 8.8, u: 0.0 }, sun_south, &roof, 3.0),
+            ray_vs_roof_mesh(
+                Vec3 {
+                    e: 0.0,
+                    n: 8.8,
+                    u: 0.0
+                },
+                sun_south,
+                &roof,
+                3.0
+            ),
             RayHit::Hit { .. }
         ));
         assert_eq!(
-            ray_vs_roof_mesh(Vec3 { e: 0.0, n: 9.2, u: 0.0 }, sun_south, &roof, 3.0),
+            ray_vs_roof_mesh(
+                Vec3 {
+                    e: 0.0,
+                    n: 9.2,
+                    u: 0.0
+                },
+                sun_south,
+                &roof,
+                3.0
+            ),
             RayHit::Miss
         );
 
         let pieces_s = project_roof_mesh_shadow(&roof, 3.0, sun_south, 0.0);
-        assert!(pieces_s.iter().any(|p| point_in_polygon(p, Vec2 { e: 0.0, n: 8.8 })));
-        assert!(!pieces_s.iter().any(|p| point_in_polygon(p, Vec2 { e: 0.0, n: 9.2 })));
+        assert!(
+            pieces_s
+                .iter()
+                .any(|p| point_in_polygon(p, Vec2 { e: 0.0, n: 8.8 }))
+        );
+        assert!(
+            !pieces_s
+                .iter()
+                .any(|p| point_in_polygon(p, Vec2 { e: 0.0, n: 9.2 }))
+        );
 
         // 2. Sun at 45 deg due West (`dir = (-s, 0, s)`): East gable triangle at e = +5 casts a
         //    pointed triangular apex to e = 5 + 9 = 14 m at n = 0, tapering to e = 5 + 3 = 8 m at n = ±5!
-        let sun_west = Vec3 { e: -s, n: 0.0, u: s };
+        let sun_west = Vec3 {
+            e: -s,
+            n: 0.0,
+            u: s,
+        };
         let pieces_w = project_roof_mesh_shadow(&roof, 3.0, sun_west, 0.0);
 
         // Apex centerline (n = 0, e = 13.5 m): inside triangular gable shadow AND blocked by 3D roof/curtain!
         assert!(matches!(
-            ray_vs_roof_mesh(Vec3 { e: 13.5, n: 0.0, u: 0.0 }, sun_west, &roof, 3.0),
+            ray_vs_roof_mesh(
+                Vec3 {
+                    e: 13.5,
+                    n: 0.0,
+                    u: 0.0
+                },
+                sun_west,
+                &roof,
+                3.0
+            ),
             RayHit::Hit { .. }
         ));
-        assert!(pieces_w.iter().any(|p| point_in_polygon(p, Vec2 { e: 13.5, n: 0.0 })));
+        assert!(
+            pieces_w
+                .iter()
+                .any(|p| point_in_polygon(p, Vec2 { e: 13.5, n: 0.0 }))
+        );
 
         // Off-apex flank (n = 4.0, e = 11.0 m): gable height at n = 4 is 3 + 6 * (1 - 4/5) = 4.2 m,
         // so shadow reaches only e = 5 + 4.2 = 9.2 m -> (11.0, 4.0) is LIT!
         assert_eq!(
-            ray_vs_roof_mesh(Vec3 { e: 11.0, n: 4.0, u: 0.0 }, sun_west, &roof, 3.0),
+            ray_vs_roof_mesh(
+                Vec3 {
+                    e: 11.0,
+                    n: 4.0,
+                    u: 0.0
+                },
+                sun_west,
+                &roof,
+                3.0
+            ),
             RayHit::Miss
         );
-        assert!(!pieces_w.iter().any(|p| point_in_polygon(p, Vec2 { e: 11.0, n: 4.0 })));
+        assert!(
+            !pieces_w
+                .iter()
+                .any(|p| point_in_polygon(p, Vec2 { e: 11.0, n: 4.0 }))
+        );
     }
 }

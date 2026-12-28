@@ -14,7 +14,9 @@ use opensun_data_model::{
     Geometry, HeightQuality, PhenologyWindow, Scene, SceneOrigin, Source, Transmission,
     VegetationObstacle,
 };
-use opensun_geometry::{LonLatDeg, Vec2, enu_to_lon_lat, lon_lat_to_enu, point_in_projected_shadow};
+use opensun_geometry::{
+    LonLatDeg, Vec2, enu_to_lon_lat, lon_lat_to_enu, point_in_projected_shadow,
+};
 use opensun_provider_cityjson::{CrsSpec, lon_lat_to_utm, utm_to_lon_lat};
 use opensun_shadow_cpu::{
     AnnualExposureRequest, AnnualSamplingMode, Observer, Occlusion, ProjectedShadowsOptions,
@@ -178,10 +180,17 @@ fn ref13_kruger_utm_etrs89_reprojection_and_lod2_3d_pitched_roof_duality() {
         import_provider_json(&cityjson_25832, munich, None, &ZeroClock).expect("import EPSG:25832");
     assert_eq!(loaded.building_count, 1);
     let b = &loaded.scene.buildings[0];
-    assert!((b.roof_height - 3.0).abs() < 1e-6, "eaves height must be 3.0 m");
+    assert!(
+        (b.roof_height - 3.0).abs() < 1e-6,
+        "eaves height must be 3.0 m"
+    );
     let roof = b.roof.as_ref().expect("roof metadata");
     assert!((roof.ridge_height.unwrap() - 9.0).abs() < 1e-6);
-    assert_eq!(roof.faces_3d.len(), 2, "must retain 2 surveyed 3D roof surfaces");
+    assert_eq!(
+        roof.faces_3d.len(),
+        2,
+        "must retain 2 surveyed 3D roof surfaces"
+    );
     assert!(
         b.quality
             .as_ref()
@@ -281,7 +290,8 @@ fn ref13_kruger_utm_etrs89_reprojection_and_lod2_3d_pitched_roof_duality() {
                 )
                 .unwrap();
                 assert_eq!(
-                    in_sh, !v.sunny,
+                    in_sh,
+                    !v.sunny,
                     "3D roof shadow-visibility mismatch at az={}°, ({de}, {dn})",
                     az_idx * 30
                 );
@@ -345,7 +355,16 @@ fn ref14_sloped_dem_draped_shadows_match_analytic_grade_and_visibility_duality()
     };
     // Building [-5..0] in n with ring[0] anchor at (-5, 0) where DEM elevation is exactly 200.0 m,
     // and roof_height = 10.0 m (top at u = 210.0 m).
-    let mut bldg = square_building(origin, "wall-10m", 0.0, -2.5, 2.5, 10.0, 0.0, HeightQuality::Surveyed);
+    let mut bldg = square_building(
+        origin,
+        "wall-10m",
+        0.0,
+        -2.5,
+        2.5,
+        10.0,
+        0.0,
+        HeightQuality::Surveyed,
+    );
     bldg.footprint = opensun_data_model::Footprint::Polygon(vec![enu_rect_ring_deg(
         origin, -5.0, 5.0, 0.0, -5.0,
     )]);
@@ -394,14 +413,24 @@ fn ref14_sloped_dem_draped_shadows_match_analytic_grade_and_visibility_duality()
     let p_in = enu_to_lon_lat(origin_ll, Vec2 { e: 0.0, n: 7.4 });
     let p_out = enu_to_lon_lat(origin_ll, Vec2 { e: 0.0, n: 8.6 });
     assert!(
-        !point_sun_visibility(&scene, &Observer::ground(p_in.lon, p_in.lat, 0.0), sun_45_s, Some(&up_terrain))
-            .unwrap()
-            .sunny
+        !point_sun_visibility(
+            &scene,
+            &Observer::ground(p_in.lon, p_in.lat, 0.0),
+            sun_45_s,
+            Some(&up_terrain)
+        )
+        .unwrap()
+        .sunny
     );
     assert!(
-        point_sun_visibility(&scene, &Observer::ground(p_out.lon, p_out.lat, 0.0), sun_45_s, Some(&up_terrain))
-            .unwrap()
-            .sunny
+        point_sun_visibility(
+            &scene,
+            &Observer::ground(p_out.lon, p_out.lat, 0.0),
+            sun_45_s,
+            Some(&up_terrain)
+        )
+        .unwrap()
+        .sunny
     );
 
     // 2. 25% downslope north of n = 0 (`grade = -0.25`): analytic shadow reach d = 10 / (1 - 0.25) = 13.333333 m.
@@ -535,7 +564,16 @@ fn ref15_sky_view_factor_hay_davies_gti_and_annual_pvwatts_yield() {
             })
             .collect();
         ring.push(ring[0].clone());
-        let mut b = square_building(origin, &format!("w-{k}"), 0.0, 0.0, 1.0, 20.0, 0.0, HeightQuality::Surveyed);
+        let mut b = square_building(
+            origin,
+            &format!("w-{k}"),
+            0.0,
+            0.0,
+            1.0,
+            20.0,
+            0.0,
+            HeightQuality::Surveyed,
+        );
         b.footprint = opensun_data_model::Footprint::Polygon(vec![ring]);
         ring_buildings.push(b);
     }
@@ -676,9 +714,10 @@ fn ref16_spatial_grid_wgsl_gpu_parity_and_automatic_cpu_fallback() {
     };
 
     // 1. Authoritative CPU-only baseline.
-    let cpu_only =
-        block_on_ready(analyze_spatial_grid::<EmulatorGpuExecutor>(&req, None, &ZeroClock))
-            .expect("CPU grid");
+    let cpu_only = block_on_ready(analyze_spatial_grid::<EmulatorGpuExecutor>(
+        &req, None, &ZeroClock,
+    ))
+    .expect("CPU grid");
     assert_eq!(cpu_only.backend, ComputeBackend::Cpu);
     assert_eq!(cpu_only.grid.cells.len(), 100);
     assert!(cpu_only.grid.max_direct_sun_hours > cpu_only.grid.min_direct_sun_hours + 3.0);

@@ -1,0 +1,18 @@
+name: Feature Request
+description: Propose a geodata provider, physical model extension, or UX improvement
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What scientific question or workflow does this enable?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution & Data/Reference Source
+      description: Include published literature equations, CRS/provider specs, and data licensing terms where applicable.
+    validations:
+      required: true

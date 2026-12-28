@@ -16,11 +16,11 @@ not ported from any implementation. The periodic-term tables in
 
 **These tables are NOT an independent transcription.** They were extracted mechanically
 from [pvlib-python](https://github.com/pvlib/pvlib-python) source (BSD-3-Clause,
-Copyright (c) pvlib-python contributors) by `validation/pvlib/dump_tables.py`, which
+Copyright (c) pvlib-python contributors) by `crates/validation/fixtures/pvlib/dump_tables.py`, which
 emits `crates/solar/src/spa_tables.rs` verbatim from pvlib's arrays — re-running the script reproduces the
 file byte-for-byte. The values are published scientific constants rather than algorithm
 code, and pvlib's BSD-3-Clause terms are satisfied by attribution; the licence block lives
-in `THIRD_PARTY_NOTICES.md` and the provenance is repeated in the file header. Only the
+in [third-party-notices.md](../reference/third-party-notices.md) and the provenance is repeated in the file header. Only the
 *tables* come from pvlib — every algorithm step in `crates/solar/src/lib.rs` was written from the paper.
 
 **Stated accuracy of the algorithm** (from the NREL paper): ±0.0003° in solar zenith
@@ -59,12 +59,12 @@ Reproduce exactly:
 
 ```sh
 python3 -m venv venv
-./venv/bin/pip install -r validation/pvlib/requirements.txt   # pvlib 0.15.2, pandas 3.0.5, numpy 2.5.3
-./venv/bin/python validation/pvlib/generate_reference.py      # writes validation/pvlib/reference.json
-./venv/bin/python validation/pvlib/dump_tables.py             # rewrites crates/solar/src/spa_tables.rs
+./venv/bin/pip install -r crates/validation/fixtures/pvlib/requirements.txt   # pvlib 0.15.2, pandas 3.0.5, numpy 2.5.3
+./venv/bin/python crates/validation/fixtures/pvlib/generate_reference.py      # writes crates/validation/fixtures/pvlib/reference.json
+./venv/bin/python crates/validation/fixtures/pvlib/dump_tables.py             # rewrites crates/solar/src/spa_tables.rs
 ```
 
-`validation/pvlib/requirements.txt` pins the exact environment used. It matters: a
+`crates/validation/fixtures/pvlib/requirements.txt` pins the exact environment used. It matters: a
 different pvlib release would silently change *both* `reference.json` and the extracted
 coefficient tables in `crates/solar/src/spa_tables.rs`. Regenerating with the pinned versions reproduces
 both files byte-for-byte.
@@ -83,14 +83,14 @@ What is enforced by the suite, and what is not. The suite has no Python environm
 
 Committed artefacts:
 
-- `validation/pvlib/generate_reference.py` — generator (deterministic; the random sweep
+- `crates/validation/fixtures/pvlib/generate_reference.py` — generator (deterministic; the random sweep
   uses the fixed seed 20240229).
-- `validation/pvlib/reference.json` — **629 cases**, each with site, UTC instant, epoch
+- `crates/validation/fixtures/pvlib/reference.json` — **629 cases**, each with site, UTC instant, epoch
   milliseconds, azimuth (deg, from north, clockwise), geometric elevation (deg) and
   apparent elevation (deg at 1013.25 hPa / 12 °C). The file header records the pvlib and
   pandas versions, ΔT convention, observer altitude and refraction parameters.
-- `validation/pvlib/dump_tables.py` — regenerates `crates/solar/src/spa_tables.rs`.
-- `validation/pvlib/requirements.txt` — pinned pvlib / pandas / numpy / scipy versions.
+- `crates/validation/fixtures/pvlib/dump_tables.py` — regenerates `crates/solar/src/spa_tables.rs`.
+- `crates/validation/fixtures/pvlib/requirements.txt` — pinned pvlib / pandas / numpy / scipy versions.
 - `crates/validation/src/pvlib.rs` — the Rust validation assertions.
 
 ### Case coverage (all required classes present, asserted by a test)
@@ -175,7 +175,7 @@ paper's fixed 67 s) — both are within the 0.001° tolerance T5. Asserted in
 ## 6. Licensing / attribution
 
 - Original code in `crates/solar` (`lib.rs`, `irradiance.rs`) is Apache-2.0; NREL/TP-560-34302 equations and NASA GSFC Espenak & Meeus ΔT polynomials are public-domain US Government publications.
-- `pvlib-python` (`BSD-3-Clause`) is used solely for offline reference generation (`validation/pvlib/reference.json`) and mechanical constant-table extraction (`crates/solar/src/spa_tables.rs`), with full BSD-3-Clause attribution retained in [docs/LICENSING.md](LICENSING.md) and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
+- `pvlib-python` (`BSD-3-Clause`) is used solely for offline reference generation (`crates/validation/fixtures/pvlib/reference.json`) and mechanical constant-table extraction (`crates/solar/src/spa_tables.rs`), with full BSD-3-Clause attribution retained in [licensing.md](licensing.md) and [third-party-notices.md](../reference/third-party-notices.md).
 
 ## 7. How to re-verify
 

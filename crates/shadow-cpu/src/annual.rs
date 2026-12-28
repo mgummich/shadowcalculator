@@ -338,19 +338,20 @@ pub fn annual_exposure(
         }
     }
 
-    let mut eval_cardinal = |month: u8, day: u8, cached: Option<DayMetrics>| -> OpenSunResult<CardinalDaySummary> {
-        let dm = match cached {
-            Some(m) => m,
-            None => evaluate_solar_day(
-                &day_ctx,
-                (request.year, month, day),
-                &mut svf_cache,
-                &mut collector,
-                &mut total_samples,
-            )?,
+    let mut eval_cardinal =
+        |month: u8, day: u8, cached: Option<DayMetrics>| -> OpenSunResult<CardinalDaySummary> {
+            let dm = match cached {
+                Some(m) => m,
+                None => evaluate_solar_day(
+                    &day_ctx,
+                    (request.year, month, day),
+                    &mut svf_cache,
+                    &mut collector,
+                    &mut total_samples,
+                )?,
+            };
+            Ok(to_cardinal_summary(request.year, month, day, dm))
         };
-        Ok(to_cardinal_summary(request.year, month, day, dm))
-    };
 
     let cardinal_days = CardinalDays {
         spring_equinox: eval_cardinal(3, 20, spring_metrics)?,
@@ -368,10 +369,8 @@ pub fn annual_exposure(
     )));
 
     let annual_direct_sun_hours = months.iter().map(|m| m.total_direct_sun_hours).sum();
-    let annual_direct_irradiation_kwh_per_m2 = months
-        .iter()
-        .map(|m| m.total_irradiation_kwh_per_m2)
-        .sum();
+    let annual_direct_irradiation_kwh_per_m2 =
+        months.iter().map(|m| m.total_irradiation_kwh_per_m2).sum();
     let annual_global_irradiation_kwh_per_m2: f64 = months
         .iter()
         .map(|m| m.total_global_irradiation_kwh_per_m2)
@@ -676,9 +675,7 @@ mod tests {
                 > sh.cardinal_days.spring_equinox.direct_irradiation_wh_per_m2
         );
         assert!(
-            sh.cardinal_days
-                .spring_equinox
-                .direct_irradiation_wh_per_m2
+            sh.cardinal_days.spring_equinox.direct_irradiation_wh_per_m2
                 > sh.cardinal_days
                     .summer_solstice
                     .direct_irradiation_wh_per_m2
@@ -767,12 +764,18 @@ mod tests {
             deciduous.annual_direct_irradiation_kwh_per_m2
                 > evergreen.annual_direct_irradiation_kwh_per_m2
         );
-        assert!(deciduous.limitations.iter().any(|l| {
-            l.detail().contains("Konarska et al. 2014")
-        }));
-        assert!(deciduous.limitations.iter().any(|l| {
-            l.detail().contains("Linke turbidity T_L = 3.2")
-        }));
+        assert!(
+            deciduous
+                .limitations
+                .iter()
+                .any(|l| { l.detail().contains("Konarska et al. 2014") })
+        );
+        assert!(
+            deciduous
+                .limitations
+                .iter()
+                .any(|l| { l.detail().contains("Linke turbidity T_L = 3.2") })
+        );
     }
 
     #[test]
@@ -831,8 +834,13 @@ mod tests {
             .sum();
         assert!((sum_monthly_pv - ann.annual_specific_pv_yield_kwh_per_kwp).abs() < 1e-9);
         assert!(
-            ann.cardinal_days.summer_solstice.global_irradiation_wh_per_m2
-                > ann.cardinal_days.winter_solstice.global_irradiation_wh_per_m2
+            ann.cardinal_days
+                .summer_solstice
+                .global_irradiation_wh_per_m2
+                > ann
+                    .cardinal_days
+                    .winter_solstice
+                    .global_irradiation_wh_per_m2
         );
         assert!(
             ann.cardinal_days.summer_solstice.peak_gti_wm2

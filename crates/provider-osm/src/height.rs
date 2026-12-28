@@ -145,7 +145,9 @@ enum StatedTop {
 fn resolve_stated_top(tags: &Tags, floor: f64) -> StatedTop {
     for key in ["height", "building:height"] {
         match tag_length(tags, key) {
-            TagLength::Bad(raw) => return StatedTop::Bad(format!("{key}=\"{raw}\" is not a length")),
+            TagLength::Bad(raw) => {
+                return StatedTop::Bad(format!("{key}=\"{raw}\" is not a length"));
+            }
             TagLength::Ok(metres) => {
                 return StatedTop::Ok(ResolvedTop {
                     metres,
@@ -162,10 +164,7 @@ fn resolve_stated_top(tags: &Tags, floor: f64) -> StatedTop {
             return StatedTop::Bad(format!("building:levels=\"{raw}\" is not a number"));
         }
         TagLength::Ok(levels) => {
-            let raw = tags
-                .get("building:levels")
-                .map(|s| s.trim())
-                .unwrap_or("");
+            let raw = tags.get("building:levels").map(|s| s.trim()).unwrap_or("");
             return StatedTop::Ok(ResolvedTop {
                 metres: levels * floor,
                 method: HeightMethod::Levels,
@@ -182,7 +181,9 @@ fn resolve_stated_top(tags: &Tags, floor: f64) -> StatedTop {
         return StatedTop::Ok(ResolvedTop {
             metres: inferred,
             method: HeightMethod::TypeInference,
-            assumptions: vec![format!("typical height for building={btype} ({inferred} m)")],
+            assumptions: vec![format!(
+                "typical height for building={btype} ({inferred} m)"
+            )],
         });
     }
 

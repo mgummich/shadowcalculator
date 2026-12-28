@@ -10,3 +10,6 @@ opensun-geometry.workspace = true
 opensun-solar.workspace = true
 opensun-terrain.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

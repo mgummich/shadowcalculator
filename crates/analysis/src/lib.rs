@@ -176,7 +176,8 @@ mod tests {
         })
         .to_string();
 
-        let merged = import_provider_json(&overture_fc, fallback, Some(&osm_loaded), &clock).unwrap();
+        let merged =
+            import_provider_json(&overture_fc, fallback, Some(&osm_loaded), &clock).unwrap();
         assert_eq!(merged.building_count, 1);
         assert_eq!(merged.scene.buildings[0].roof_height, 21.0); // upgraded from fallback 8m to explicit 21m!
 

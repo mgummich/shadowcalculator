@@ -11,9 +11,9 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
-const REFERENCE_JSON: &str = include_str!("../../../validation/pvlib/reference.json");
-const REQUIREMENTS_TXT: &str = include_str!("../../../validation/pvlib/requirements.txt");
-const DUMP_TABLES_PY: &str = include_str!("../../../validation/pvlib/dump_tables.py");
+const REFERENCE_JSON: &str = include_str!("../fixtures/pvlib/reference.json");
+const REQUIREMENTS_TXT: &str = include_str!("../fixtures/pvlib/requirements.txt");
+const DUMP_TABLES_PY: &str = include_str!("../fixtures/pvlib/dump_tables.py");
 
 /// Max absolute error in geometric elevation, degrees. MUST NOT be weakened.
 const TOL_ELEVATION_DEG: f64 = 0.0005;
@@ -342,7 +342,10 @@ fn pvlib_version_pins_and_spa_tables_integrity() {
     for row in NUTATION_ABCD {
         assert_eq!(row.len(), 4);
         for v in row {
-            assert!(v.is_finite(), "NUTATION_ABCD contains non-finite coefficient");
+            assert!(
+                v.is_finite(),
+                "NUTATION_ABCD contains non-finite coefficient"
+            );
         }
     }
 }

@@ -123,10 +123,7 @@ pub fn parse_iso8601_instant(raw: &str) -> Result<f64, IsoParseError> {
         }
         cursor = &after_colon[2..];
         if let Some(after_dot) = cursor.strip_prefix('.') {
-            let frac_len = after_dot
-                .bytes()
-                .take_while(|b| b.is_ascii_digit())
-                .count();
+            let frac_len = after_dot.bytes().take_while(|b| b.is_ascii_digit()).count();
             if frac_len == 0 {
                 return Err(IsoParseError::InvalidInstant);
             }
@@ -170,7 +167,8 @@ pub fn parse_iso8601_instant(raw: &str) -> Result<f64, IsoParseError> {
     };
 
     let days = days_from_civil(year, month, day);
-    let day_ms = i64::from(hour) * 3_600_000 + i64::from(minute) * 60_000 + i64::from(second) * 1_000;
+    let day_ms =
+        i64::from(hour) * 3_600_000 + i64::from(minute) * 60_000 + i64::from(second) * 1_000;
     let total_ms = (days * 86_400_000 + day_ms - offset_ms) as f64 + millis.round();
     Ok(total_ms)
 }
@@ -576,12 +574,21 @@ mod tests {
             ("lat=1e999", "lat=1e999 is not a decimal"),
             ("lat=NaN", "lat=NaN is not a decimal"),
             ("lat=999", "not a decimal number in [-90, 90]"),
-            ("lat=48&lat=999", "lat given 2 times (48, 999); it must appear at most once"),
-            ("lat=999&lat=48", "lat given 2 times (999, 48); it must appear at most once"),
+            (
+                "lat=48&lat=999",
+                "lat given 2 times (48, 999); it must appear at most once",
+            ),
+            (
+                "lat=999&lat=48",
+                "lat given 2 times (999, 48); it must appear at most once",
+            ),
             ("t=2026-06-21T10:00:00", "has no UTC offset"),
             ("t=not-a-date", "is not an ISO-8601 instant"),
             ("scene=bogus", "scene=bogus is not a known verify scene"),
-            ("zoom=99", "zoom=99 is not a decimal number in [0, 24]; using 4"),
+            (
+                "zoom=99",
+                "zoom=99 is not a decimal number in [0, 24]; using 4",
+            ),
         ];
 
         for (query, expected) in cases {
@@ -610,13 +617,23 @@ mod tests {
             "?t=2026-06-21T08:00:00-02:00",
         ] {
             let p = parse_params(raw_q);
-            assert!(p.errors.is_empty(), "unexpected errors for {raw_q}: {:?}", p.errors);
+            assert!(
+                p.errors.is_empty(),
+                "unexpected errors for {raw_q}: {:?}",
+                p.errors
+            );
             assert_eq!(p.state.timestamp_utc, "2026-06-21T10:00:00.000Z");
         }
 
         let p = parse_params("?t=2026-06-21T10:00:00Z&lat=52.52&lon=13.405&zoom=17&scene=quality");
         assert!(p.errors.is_empty());
-        assert_eq!(p.state.center, Center { lat: 52.52, lon: 13.405 });
+        assert_eq!(
+            p.state.center,
+            Center {
+                lat: 52.52,
+                lon: 13.405
+            }
+        );
         assert_eq!(p.state.zoom, 17.0);
         assert_eq!(p.state.scene.as_deref(), Some("quality"));
 

@@ -125,9 +125,9 @@ pub fn stitch_rings(lines: &[Vec<Position>], what: &str) -> Result<Vec<Vec<Posit
                 break;
             }
             let tail = current[current.len() - 1].clone();
-            let found = pending
-                .iter()
-                .position(|l| !l.is_empty() && (same_pos(&l[0], &tail) || same_pos(&l[l.len() - 1], &tail)));
+            let found = pending.iter().position(|l| {
+                !l.is_empty() && (same_pos(&l[0], &tail) || same_pos(&l[l.len() - 1], &tail))
+            });
             let Some(idx) = found else {
                 return Err(format!(
                     "{what}: ring does not close (open end at {},{})",

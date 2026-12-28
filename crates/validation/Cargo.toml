@@ -19,3 +19,6 @@ opensun-provider-overture.workspace = true
 opensun-shadow-gpu.workspace = true
 opensun-terrain.workspace = true
 serde.workspace = true
+
+[lints]
+workspace = true

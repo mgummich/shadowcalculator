@@ -6,12 +6,12 @@ which is an independent implementation of the same published NREL SPA
 (Reda & Andreas, NREL/TP-560-34302). pvlib is used here for reference DATA only:
 no pvlib algorithm code is copied into this repository. The SPA coefficient tables in
 crates/solar/src/spa_tables.rs ARE extracted mechanically from pvlib by
-dump_tables.py - see THIRD_PARTY_NOTICES.md and docs/SCIENTIFIC_VALIDATION.md.
+dump_tables.py - see docs/reference/third-party-notices.md and docs/explanation/scientific-validation.md.
 
-    python3 -m venv venv && ./venv/bin/pip install -r validation/pvlib/requirements.txt
-    ./venv/bin/python validation/pvlib/generate_reference.py
+    python3 -m venv venv && ./venv/bin/pip install -r crates/validation/fixtures/pvlib/requirements.txt
+    ./venv/bin/python crates/validation/fixtures/pvlib/generate_reference.py
 
-Writes validation/pvlib/reference.json. Deterministic: the sweep uses a fixed seed.
+Writes crates/validation/fixtures/pvlib/reference.json. Deterministic: the sweep uses a fixed seed.
 
 Conventions of the emitted data (matching the `opensun-solar` geographic boundary):
   azimuth_deg           degrees, 0 = North, clockwise

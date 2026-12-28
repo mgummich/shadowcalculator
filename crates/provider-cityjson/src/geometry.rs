@@ -48,7 +48,9 @@ pub fn read_transform(raw: Option<&Value>) -> OpenSunResult<Transform> {
         None => [1.0, 1.0, 1.0],
         Some(sv) => {
             let Some(s) = num3(sv) else {
-                return Err(Failure::malformed("transform.scale must be a 3-number array"));
+                return Err(Failure::malformed(
+                    "transform.scale must be a 3-number array",
+                ));
             };
             if s.iter().any(|x| !x.is_finite() || *x <= 0.0) {
                 return Err(Failure::malformed(
@@ -149,36 +151,37 @@ pub fn extract_surfaces(
             .map(str::to_string)
     };
 
-    let surface_from = |surf: &Value, sem_idx: Option<&Value>, at: &str| -> OpenSunResult<RawSurface> {
-        let Some(surf_arr) = surf.as_array() else {
-            return Err(Failure::malformed(format!("{at}: surface has no rings")));
-        };
-        if surf_arr.is_empty() {
-            return Err(Failure::malformed(format!("{at}: surface has no rings")));
-        }
-        let mut rings = Vec::with_capacity(surf_arr.len());
-        for (i, ring_val) in surf_arr.iter().enumerate() {
-            let Some(ring_arr) = ring_val.as_array() else {
-                return Err(Failure::malformed(format!(
-                    "{at}[{i}]: ring is not an array of vertex indices"
-                )));
+    let surface_from =
+        |surf: &Value, sem_idx: Option<&Value>, at: &str| -> OpenSunResult<RawSurface> {
+            let Some(surf_arr) = surf.as_array() else {
+                return Err(Failure::malformed(format!("{at}: surface has no rings")));
             };
-            let mut ring = Vec::with_capacity(ring_arr.len());
-            for n in ring_arr {
-                let Some(idx) = n.as_i64() else {
+            if surf_arr.is_empty() {
+                return Err(Failure::malformed(format!("{at}: surface has no rings")));
+            }
+            let mut rings = Vec::with_capacity(surf_arr.len());
+            for (i, ring_val) in surf_arr.iter().enumerate() {
+                let Some(ring_arr) = ring_val.as_array() else {
                     return Err(Failure::malformed(format!(
                         "{at}[{i}]: ring is not an array of vertex indices"
                     )));
                 };
-                ring.push(idx);
+                let mut ring = Vec::with_capacity(ring_arr.len());
+                for n in ring_arr {
+                    let Some(idx) = n.as_i64() else {
+                        return Err(Failure::malformed(format!(
+                            "{at}[{i}]: ring is not an array of vertex indices"
+                        )));
+                    };
+                    ring.push(idx);
+                }
+                rings.push(ring);
             }
-            rings.push(ring);
-        }
-        Ok(RawSurface {
-            rings,
-            semantic_type: sem_type_at(sem_idx),
-        })
-    };
+            Ok(RawSurface {
+                rings,
+                semantic_type: sem_type_at(sem_idx),
+            })
+        };
 
     match geom_type {
         SurfaceGeometryType::MultiSurface => {

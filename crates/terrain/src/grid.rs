@@ -138,8 +138,10 @@ mod tests {
                 for py in 0..SIZE {
                     for px in 0..SIZE {
                         let idx = (py * SIZE + px) as usize;
-                        heights[idx] =
-                            height_at(tx * i64::from(SIZE) + i64::from(px), ty * i64::from(SIZE) + i64::from(py));
+                        heights[idx] = height_at(
+                            tx * i64::from(SIZE) + i64::from(px),
+                            ty * i64::from(SIZE) + i64::from(py),
+                        );
                     }
                 }
                 tiles.insert(
@@ -312,7 +314,10 @@ mod tests {
         // At lat = +90 (clamped to MAX_MERCATOR_LAT_DEG), gy = -0.5 steps outside gy >= 0.
         let err = sample_elevation(&grid, 0.0, 90.0).unwrap_err();
         assert_eq!(err.kind_str(), "data-limitation");
-        assert!(err.detail().contains("latitude outside the Web Mercator map"));
+        assert!(
+            err.detail()
+                .contains("latitude outside the Web Mercator map")
+        );
     }
 
     #[test]

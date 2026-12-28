@@ -1,6 +1,33 @@
+[package]
+name = "opensun"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deterministic 3D solar, shadow, SVF, GTI, PV yield, and parity-gated WebGPU spatial grid engine"
+repository = "https://github.com/mgummich/shadowcalculator"
+
+[lints]
+workspace = true
+
+[dependencies]
+opensun-data-model = { workspace = true }
+opensun-solar = { workspace = true }
+opensun-geometry = { workspace = true }
+opensun-terrain = { workspace = true }
+opensun-provider-osm = { workspace = true }
+opensun-provider-overture = { workspace = true }
+opensun-provider-cityjson = { workspace = true }
+opensun-shadow-cpu = { workspace = true }
+opensun-shadow-gpu = { workspace = true }
+opensun-analysis = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
 [workspace]
 resolver = "2"
 members = [
+  ".",
   "crates/data-model",
   "crates/solar",
   "crates/geometry",
@@ -20,6 +47,9 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
 [workspace.dependencies]
 opensun-data-model = { path = "crates/data-model" }

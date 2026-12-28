@@ -24,20 +24,13 @@ pub use opensun_solar::days_from_civil;
 /// UTC epoch milliseconds for `(year, month 1..=12, day, hour, minute, second)`.
 pub fn utc_ms(year: i32, month: u8, day: u8, hour: u8, min: u8, sec: u8) -> f64 {
     let day_ms = (days_from_civil(year, month, day) as f64) * 86_400_000.0;
-    let time_ms =
-        (f64::from(hour) * 3_600.0 + f64::from(min) * 60.0 + f64::from(sec)) * 1_000.0;
+    let time_ms = (f64::from(hour) * 3_600.0 + f64::from(min) * 60.0 + f64::from(sec)) * 1_000.0;
     day_ms + time_ms
 }
 
 /// Axis-aligned closed rectangle `[e0, e1] x [n0, n1]` in the ENU tangent frame of `origin`,
 /// projected to WGS84 `[lon, lat]` degrees via `enu_to_lon_lat`.
-pub fn enu_rect_ring_deg(
-    origin: SceneOrigin,
-    e0: f64,
-    e1: f64,
-    n0: f64,
-    n1: f64,
-) -> Vec<Position> {
+pub fn enu_rect_ring_deg(origin: SceneOrigin, e0: f64, e1: f64, n0: f64, n1: f64) -> Vec<Position> {
     let origin_ll = LonLatDeg {
         lon: origin.lon,
         lat: origin.lat,
@@ -84,9 +77,7 @@ pub fn square_building(
 ) -> BuildingObstacle {
     BuildingObstacle {
         id: id.to_string(),
-        footprint: Footprint::Polygon(vec![square_ring_deg(
-            origin, center_e, center_n, half_size,
-        )]),
+        footprint: Footprint::Polygon(vec![square_ring_deg(origin, center_e, center_n, half_size)]),
         base_height,
         roof_height,
         height_quality,

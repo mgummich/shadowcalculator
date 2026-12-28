@@ -186,7 +186,11 @@ fn set_display(element: &web_sys::Element, display: &str) {
 
 fn prefers_reduced_motion() -> bool {
     web_sys::window()
-        .and_then(|w| w.match_media("(prefers-reduced-motion: reduce)").ok().flatten())
+        .and_then(|w| {
+            w.match_media("(prefers-reduced-motion: reduce)")
+                .ok()
+                .flatten()
+        })
         .map(|mql| mql.matches())
         .unwrap_or(false)
 }
@@ -583,17 +587,22 @@ fn render_dom(m: &AppModel, ui: &DomUi) {
         strong.set_text_content(Some(scene_id));
         let _ = ui.verify_scene_div.append_child(&strong);
         if let Some(vs) = verify_scene(scene_id) {
-            append_span(doc, &ui.verify_scene_div, &format!(" \u{2014} {}", vs.description));
+            append_span(
+                doc,
+                &ui.verify_scene_div,
+                &format!(" \u{2014} {}", vs.description),
+            );
         }
     } else {
         set_display(&ui.verify_scene_div, "none");
         set_display(&ui.load_data_button, "inline-block");
         ui.load_data_button.set_disabled(m.scene_loading);
-        ui.load_data_button.set_text_content(Some(if m.scene_loading {
-            "Loading\u{2026}"
-        } else {
-            "Load data here"
-        }));
+        ui.load_data_button
+            .set_text_content(Some(if m.scene_loading {
+                "Loading\u{2026}"
+            } else {
+                "Load data here"
+            }));
     }
 
     if let Some(imp_err) = &m.import_error {
@@ -636,10 +645,15 @@ fn render_dom(m: &AppModel, ui: &DomUi) {
         set_display(&ui.scene_block, "block");
         render_scene_details(doc, ls, m, ui);
 
-        ui.quality_overlay_checkbox.set_checked(m.quality_overlay_on);
+        ui.quality_overlay_checkbox
+            .set_checked(m.quality_overlay_on);
         set_display(
             &ui.quality_legend_ul,
-            if m.quality_overlay_on { "block" } else { "none" },
+            if m.quality_overlay_on {
+                "block"
+            } else {
+                "none"
+            },
         );
 
         ui.toggle_grid_button.set_disabled(m.spatial_grid_loading);
@@ -704,7 +718,8 @@ fn render_dom(m: &AppModel, ui: &DomUi) {
 
     // 7. Surface orientation inputs sync
     if ui.surface_preset_select.value() != m.surface_preset.as_str() {
-        ui.surface_preset_select.set_value(m.surface_preset.as_str());
+        ui.surface_preset_select
+            .set_value(m.surface_preset.as_str());
     }
     let tilt_str = fmt_clean_f64(m.surface_tilt_deg);
     if ui.surface_tilt_input.value() != tilt_str {
@@ -719,12 +734,7 @@ fn render_dom(m: &AppModel, ui: &DomUi) {
     render_analysis_panel(doc, m, ui);
 }
 
-fn render_scene_details(
-    doc: &web_sys::Document,
-    ls: &LoadedScene,
-    m: &AppModel,
-    ui: &DomUi,
-) {
+fn render_scene_details(doc: &web_sys::Document, ls: &LoadedScene, m: &AppModel, ui: &DomUi) {
     let container = &ui.scene_details_container;
     container.set_text_content(Some(""));
 
@@ -740,10 +750,16 @@ fn render_scene_details(
     let _ = legend_wrap.set_attribute("style", "margin-top: 2px;");
     append_span(doc, &legend_wrap, "Height confidence legend:");
     let ul = el(doc, "ul");
-    let _ = ul.set_attribute("style", "margin: 2px 0 0; padding-left: 0; list-style: none;");
+    let _ = ul.set_attribute(
+        "style",
+        "margin: 2px 0 0; padding-left: 0; list-style: none;",
+    );
     for q in HeightQuality::ALL {
         let li = el(doc, "li");
-        let _ = li.set_attribute("style", "display: flex; align-items: center; gap: 6px; margin-top: 2px;");
+        let _ = li.set_attribute(
+            "style",
+            "display: flex; align-items: center; gap: 6px; margin-top: 2px;",
+        );
         let swatch = el(doc, "span");
         let _ = swatch.set_attribute("aria-hidden", "true");
         let _ = swatch.set_attribute(
@@ -767,8 +783,18 @@ fn render_scene_details(
     for s in &ls.sources {
         let row = el(doc, "div");
         let line = match &s.detail {
-            Some(d) => format!("{}: {} \u{2014} {} ({d})", s.kind.as_str(), s.label, s.status.as_str()),
-            None => format!("{}: {} \u{2014} {}", s.kind.as_str(), s.label, s.status.as_str()),
+            Some(d) => format!(
+                "{}: {} \u{2014} {} ({d})",
+                s.kind.as_str(),
+                s.label,
+                s.status.as_str()
+            ),
+            None => format!(
+                "{}: {} \u{2014} {}",
+                s.kind.as_str(),
+                s.label,
+                s.status.as_str()
+            ),
         };
         row.set_text_content(Some(&line));
         let _ = sources_wrap.append_child(&row);
@@ -867,7 +893,10 @@ fn render_scene_details(
         append_span(
             doc,
             &t_div,
-            &format!("Terrain: {} / {} \u{2014} model ", tr.provider, tr.dataset_id),
+            &format!(
+                "Terrain: {} / {} \u{2014} model ",
+                tr.provider, tr.dataset_id
+            ),
         );
         let strong = el(doc, "strong");
         strong.set_text_content(Some(tr.model.as_str()));
@@ -1198,7 +1227,13 @@ fn render_analysis_panel(doc: &web_sys::Document, m: &AppModel, ui: &DomUi) {
                 .exposure
                 .sunny_intervals
                 .iter()
-                .map(|iv| format!("{}\u{2013}{}", fmt_bound(iv.start, ws), fmt_bound(iv.end, ws)))
+                .map(|iv| {
+                    format!(
+                        "{}\u{2013}{}",
+                        fmt_bound(iv.start, ws),
+                        fmt_bound(iv.end, ws)
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(", ")
         };
@@ -1240,11 +1275,12 @@ fn render_analysis_panel(doc: &web_sys::Document, m: &AppModel, ui: &DomUi) {
         let _ = body.append_child(&wrap);
 
         set_display(&ui.toggle_annual_button, "inline-block");
-        ui.toggle_annual_button.set_text_content(Some(if m.annual_open {
-            "Hide annual solar summary"
-        } else {
-            "Show annual solar summary"
-        }));
+        ui.toggle_annual_button
+            .set_text_content(Some(if m.annual_open {
+                "Hide annual solar summary"
+            } else {
+                "Show annual solar summary"
+            }));
 
         ui.annual_container.set_text_content(Some(""));
         if m.annual_open {
@@ -1268,11 +1304,7 @@ fn render_analysis_panel(doc: &web_sys::Document, m: &AppModel, ui: &DomUi) {
     }
 }
 
-fn render_annual_summary(
-    doc: &web_sys::Document,
-    ann: &AnnualAnalysis,
-    parent: &web_sys::Element,
-) {
+fn render_annual_summary(doc: &web_sys::Document, ann: &AnnualAnalysis, parent: &web_sys::Element) {
     let panel = el(doc, "div");
     let _ = panel.set_attribute("data-testid", "annual-panel");
     let _ = panel.set_attribute(
@@ -1369,7 +1401,10 @@ fn render_annual_summary(
 
     if !ann.annual.limitations.is_empty() {
         let lim_ul = el(doc, "ul");
-        let _ = lim_ul.set_attribute("style", "margin: 6px 0 0; padding-left: 18px; color: #555; font-size: 12px;");
+        let _ = lim_ul.set_attribute(
+            "style",
+            "margin: 6px 0 0; padding-left: 18px; color: #555; font-size: 12px;",
+        );
         for f in &ann.annual.limitations {
             let li = el(doc, "li");
             li.set_text_content(Some(&f.display_text()));
@@ -1474,7 +1509,10 @@ fn clone_dom_ui(ui: &DomUi) -> DomUi {
     }
 }
 
-fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_sys::Element, DomUi) {
+fn build_dom_skeleton(
+    doc: &web_sys::Document,
+    root: &web_sys::Element,
+) -> (web_sys::Element, DomUi) {
     root.set_text_content(Some(""));
 
     let map_container = el(doc, "div");
@@ -1502,24 +1540,28 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     when_label.set_text_content(Some("Time (UTC)"));
     let _ = panel.append_child(&when_label);
 
-    let datetime_input: web_sys::HtmlInputElement = el(doc, "input")
-        .dyn_into()
-        .expect("HtmlInputElement");
+    let datetime_input: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
     let _ = datetime_input.set_attribute("id", "when");
     let _ = datetime_input.set_attribute("data-testid", "datetime");
     let _ = datetime_input.set_attribute("type", "datetime-local");
-    let _ = datetime_input.set_attribute("style", "min-height: 44px; max-width: 100%; box-sizing: border-box;");
+    let _ = datetime_input.set_attribute(
+        "style",
+        "min-height: 44px; max-width: 100%; box-sizing: border-box;",
+    );
     let _ = panel.append_child(&datetime_input);
 
     // Time slider
     let slider_label = el(doc, "label");
     let _ = slider_label.set_attribute("for", "time-slider");
-    let _ = slider_label.set_attribute("style", "display: block; margin-top: 8px; margin-bottom: 4px;");
+    let _ = slider_label.set_attribute(
+        "style",
+        "display: block; margin-top: 8px; margin-bottom: 4px;",
+    );
     let _ = panel.append_child(&slider_label);
 
-    let slider_input: web_sys::HtmlInputElement = el(doc, "input")
-        .dyn_into()
-        .expect("HtmlInputElement");
+    let slider_input: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
     let _ = slider_input.set_attribute("id", "time-slider");
     let _ = slider_input.set_attribute("data-testid", "time-slider");
     let _ = slider_input.set_attribute("type", "range");
@@ -1535,17 +1577,18 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
         "style",
         "display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px;",
     );
-    let play_button: web_sys::HtmlButtonElement = el(doc, "button")
-        .dyn_into()
-        .expect("HtmlButtonElement");
+    let play_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
     let _ = play_button.set_attribute("type", "button");
     let _ = play_button.set_attribute("data-testid", "time-play-toggle");
-    let _ = play_button.set_attribute("style", "min-height: 44px; min-width: 44px; padding: 6px 10px;");
+    let _ = play_button.set_attribute(
+        "style",
+        "min-height: 44px; min-width: 44px; padding: 6px 10px;",
+    );
     let _ = actions_row.append_child(&play_button);
 
-    let share_link: web_sys::HtmlAnchorElement = el(doc, "a")
-        .dyn_into()
-        .expect("HtmlAnchorElement");
+    let share_link: web_sys::HtmlAnchorElement =
+        el(doc, "a").dyn_into().expect("HtmlAnchorElement");
     let _ = share_link.set_attribute("data-testid", "share-url");
     let _ = share_link.set_attribute(
         "style",
@@ -1569,12 +1612,14 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     let _ = panel.append_child(&hr1);
 
     // Load data / Verify scene / File import
-    let load_data_button: web_sys::HtmlButtonElement = el(doc, "button")
-        .dyn_into()
-        .expect("HtmlButtonElement");
+    let load_data_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
     let _ = load_data_button.set_attribute("type", "button");
     let _ = load_data_button.set_attribute("data-testid", "load-data");
-    let _ = load_data_button.set_attribute("style", "min-height: 44px; min-width: 44px; padding: 6px 12px;");
+    let _ = load_data_button.set_attribute(
+        "style",
+        "min-height: 44px; min-width: 44px; padding: 6px 12px;",
+    );
     let _ = panel.append_child(&load_data_button);
 
     let verify_scene_div = el(doc, "div");
@@ -1589,9 +1634,8 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     import_label.set_text_content(Some("Import CityJSON / Overture JSON"));
     let _ = import_wrap.append_child(&import_label);
 
-    let import_file_input: web_sys::HtmlInputElement = el(doc, "input")
-        .dyn_into()
-        .expect("HtmlInputElement");
+    let import_file_input: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
     let _ = import_file_input.set_attribute("id", "import-provider-file");
     let _ = import_file_input.set_attribute("data-testid", "import-provider-file");
     let _ = import_file_input.set_attribute("type", "file");
@@ -1619,12 +1663,14 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     let _ = overlay_wrap.set_attribute("style", "margin-top: 6px;");
     let overlay_label = el(doc, "label");
     let _ = overlay_label.set_attribute("style", "display: flex; align-items: center; gap: 6px;");
-    let quality_overlay_checkbox: web_sys::HtmlInputElement = el(doc, "input")
-        .dyn_into()
-        .expect("HtmlInputElement");
+    let quality_overlay_checkbox: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
     let _ = quality_overlay_checkbox.set_attribute("type", "checkbox");
     let _ = quality_overlay_checkbox.set_attribute("data-testid", "quality-overlay-toggle");
-    let _ = quality_overlay_checkbox.set_attribute("style", "min-height: 20px; min-width: 20px; flex-shrink: 0;");
+    let _ = quality_overlay_checkbox.set_attribute(
+        "style",
+        "min-height: 20px; min-width: 20px; flex-shrink: 0;",
+    );
     let _ = overlay_label.append_child(&quality_overlay_checkbox);
     append_span(
         doc,
@@ -1641,7 +1687,10 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     );
     for qc in QualityClass::ALL {
         let li = el(doc, "li");
-        let _ = li.set_attribute("style", "display: flex; align-items: center; gap: 6px; margin-top: 2px;");
+        let _ = li.set_attribute(
+            "style",
+            "display: flex; align-items: center; gap: 6px; margin-top: 2px;",
+        );
         let badge = el(doc, "span");
         let _ = badge.set_attribute("aria-hidden", "true");
         let _ = badge.set_attribute(
@@ -1661,9 +1710,8 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
 
     let grid_wrap = el(doc, "div");
     let _ = grid_wrap.set_attribute("style", "margin-top: 6px;");
-    let toggle_grid_button: web_sys::HtmlButtonElement = el(doc, "button")
-        .dyn_into()
-        .expect("HtmlButtonElement");
+    let toggle_grid_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
     let _ = toggle_grid_button.set_attribute("type", "button");
     let _ = toggle_grid_button.set_attribute("data-testid", "toggle-spatial-grid");
     let _ = toggle_grid_button.set_attribute(
@@ -1680,9 +1728,16 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
 
     let building_buttons_wrapper = el(doc, "div");
     let _ = building_buttons_wrapper.set_attribute("style", "margin-top: 6px;");
-    append_span(doc, &building_buttons_wrapper, "Buildings (click to inspect):");
+    append_span(
+        doc,
+        &building_buttons_wrapper,
+        "Buildings (click to inspect):",
+    );
     let building_buttons_row = el(doc, "div");
-    let _ = building_buttons_row.set_attribute("style", "display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px;");
+    let _ = building_buttons_row.set_attribute(
+        "style",
+        "display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px;",
+    );
     let _ = building_buttons_wrapper.append_child(&building_buttons_row);
     let _ = scene_block.append_child(&building_buttons_wrapper);
 
@@ -1709,38 +1764,44 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     let _ = lat_label.set_attribute("style", "display: inline-block; width: 70px;");
     lat_label.set_text_content(Some("Latitude"));
     let _ = lat_row.append_child(&lat_label);
-    let obs_lat_input: web_sys::HtmlInputElement = el(doc, "input")
-        .dyn_into()
-        .expect("HtmlInputElement");
+    let obs_lat_input: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
     let _ = obs_lat_input.set_attribute("id", "obs-lat");
     let _ = obs_lat_input.set_attribute("data-testid", "obs-lat");
     let _ = obs_lat_input.set_attribute("type", "number");
     let _ = obs_lat_input.set_attribute("step", "0.000001");
-    let _ = obs_lat_input.set_attribute("style", "min-height: 44px; width: 120px; max-width: 100%; box-sizing: border-box;");
+    let _ = obs_lat_input.set_attribute(
+        "style",
+        "min-height: 44px; width: 120px; max-width: 100%; box-sizing: border-box;",
+    );
     let _ = lat_row.append_child(&obs_lat_input);
     let _ = fieldset.append_child(&lat_row);
 
     let lon_row = el(doc, "div");
-    let _ = lon_row.set_attribute("style", "display: flex; align-items: center; gap: 6px; margin-top: 4px;");
+    let _ = lon_row.set_attribute(
+        "style",
+        "display: flex; align-items: center; gap: 6px; margin-top: 4px;",
+    );
     let lon_label = el(doc, "label");
     let _ = lon_label.set_attribute("for", "obs-lon");
     let _ = lon_label.set_attribute("style", "display: inline-block; width: 70px;");
     lon_label.set_text_content(Some("Longitude"));
     let _ = lon_row.append_child(&lon_label);
-    let obs_lon_input: web_sys::HtmlInputElement = el(doc, "input")
-        .dyn_into()
-        .expect("HtmlInputElement");
+    let obs_lon_input: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
     let _ = obs_lon_input.set_attribute("id", "obs-lon");
     let _ = obs_lon_input.set_attribute("data-testid", "obs-lon");
     let _ = obs_lon_input.set_attribute("type", "number");
     let _ = obs_lon_input.set_attribute("step", "0.000001");
-    let _ = obs_lon_input.set_attribute("style", "min-height: 44px; width: 120px; max-width: 100%; box-sizing: border-box;");
+    let _ = obs_lon_input.set_attribute(
+        "style",
+        "min-height: 44px; width: 120px; max-width: 100%; box-sizing: border-box;",
+    );
     let _ = lon_row.append_child(&obs_lon_input);
     let _ = fieldset.append_child(&lon_row);
 
-    let set_point_button: web_sys::HtmlButtonElement = el(doc, "button")
-        .dyn_into()
-        .expect("HtmlButtonElement");
+    let set_point_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
     let _ = set_point_button.set_attribute("type", "button");
     let _ = set_point_button.set_attribute("data-testid", "set-point");
     let _ = set_point_button.set_attribute(
@@ -1764,12 +1825,14 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     preset_label.set_text_content(Some("Receiving surface / facade orientation"));
     let _ = surf_wrap.append_child(&preset_label);
 
-    let surface_preset_select: web_sys::HtmlSelectElement = el(doc, "select")
-        .dyn_into()
-        .expect("HtmlSelectElement");
+    let surface_preset_select: web_sys::HtmlSelectElement =
+        el(doc, "select").dyn_into().expect("HtmlSelectElement");
     let _ = surface_preset_select.set_attribute("id", "surface-preset");
     let _ = surface_preset_select.set_attribute("data-testid", "surface-preset");
-    let _ = surface_preset_select.set_attribute("style", "min-height: 36px; width: 100%; max-width: 100%; box-sizing: border-box;");
+    let _ = surface_preset_select.set_attribute(
+        "style",
+        "min-height: 36px; width: 100%; max-width: 100%; box-sizing: border-box;",
+    );
     for preset in SurfacePreset::ALL {
         let opt = el(doc, "option");
         let _ = opt.set_attribute("value", preset.as_str());
@@ -1787,32 +1850,36 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     let _ = tilt_label.set_attribute("for", "surface-tilt");
     tilt_label.set_text_content(Some("Tilt (\u{00b0})"));
     let _ = angles_row.append_child(&tilt_label);
-    let surface_tilt_input: web_sys::HtmlInputElement = el(doc, "input")
-        .dyn_into()
-        .expect("HtmlInputElement");
+    let surface_tilt_input: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
     let _ = surface_tilt_input.set_attribute("id", "surface-tilt");
     let _ = surface_tilt_input.set_attribute("data-testid", "surface-tilt");
     let _ = surface_tilt_input.set_attribute("type", "number");
     let _ = surface_tilt_input.set_attribute("min", "0");
     let _ = surface_tilt_input.set_attribute("max", "90");
     let _ = surface_tilt_input.set_attribute("step", "1");
-    let _ = surface_tilt_input.set_attribute("style", "width: 64px; min-height: 36px; box-sizing: border-box;");
+    let _ = surface_tilt_input.set_attribute(
+        "style",
+        "width: 64px; min-height: 36px; box-sizing: border-box;",
+    );
     let _ = angles_row.append_child(&surface_tilt_input);
 
     let az_label = el(doc, "label");
     let _ = az_label.set_attribute("for", "surface-azimuth");
     az_label.set_text_content(Some("Azimuth (\u{00b0})"));
     let _ = angles_row.append_child(&az_label);
-    let surface_azimuth_input: web_sys::HtmlInputElement = el(doc, "input")
-        .dyn_into()
-        .expect("HtmlInputElement");
+    let surface_azimuth_input: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
     let _ = surface_azimuth_input.set_attribute("id", "surface-azimuth");
     let _ = surface_azimuth_input.set_attribute("data-testid", "surface-azimuth");
     let _ = surface_azimuth_input.set_attribute("type", "number");
     let _ = surface_azimuth_input.set_attribute("min", "0");
     let _ = surface_azimuth_input.set_attribute("max", "360");
     let _ = surface_azimuth_input.set_attribute("step", "1");
-    let _ = surface_azimuth_input.set_attribute("style", "width: 72px; min-height: 36px; box-sizing: border-box;");
+    let _ = surface_azimuth_input.set_attribute(
+        "style",
+        "width: 72px; min-height: 36px; box-sizing: border-box;",
+    );
     let _ = angles_row.append_child(&surface_azimuth_input);
 
     let _ = surf_wrap.append_child(&angles_row);
@@ -1832,9 +1899,8 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     let analysis_body_container = el(doc, "div");
     let _ = analysis_panel.append_child(&analysis_body_container);
 
-    let toggle_annual_button: web_sys::HtmlButtonElement = el(doc, "button")
-        .dyn_into()
-        .expect("HtmlButtonElement");
+    let toggle_annual_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
     let _ = toggle_annual_button.set_attribute("type", "button");
     let _ = toggle_annual_button.set_attribute("data-testid", "toggle-annual");
     let _ = toggle_annual_button.set_attribute(
@@ -2013,7 +2079,10 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
             }
             let interval_res = {
                 let m = model.borrow();
-                let tick_cb = m.playback_tick_closure.as_ref().expect("playback_tick_closure");
+                let tick_cb = m
+                    .playback_tick_closure
+                    .as_ref()
+                    .expect("playback_tick_closure");
                 win.set_interval_with_callback_and_timeout_and_arguments_0(
                     tick_cb.as_ref().unchecked_ref(),
                     PLAYBACK_TICK_MS,
@@ -2442,7 +2511,8 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
                     m.spatial_grid_loading = false;
                     match res {
                         Ok(sg) => {
-                            m.spatial_grid_geojson_str = spatial_grid_to_geojson(&sg.grid).to_string();
+                            m.spatial_grid_geojson_str =
+                                spatial_grid_to_geojson(&sg.grid).to_string();
                             m.spatial_grid_version = m.spatial_grid_version.wrapping_add(1);
                             m.spatial_grid = Some(sg);
                             m.spatial_grid_error = None;
@@ -2466,198 +2536,205 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
 fn wire_diagnostics_global(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
     let collect_model = Rc::clone(model_rc);
     let attr_el = ui.attribution_div.clone();
-    let on_collect = Closure::<dyn FnMut(f64) -> js_sys::Promise>::new(move |frame_sample_ms: f64| {
-        let model = Rc::clone(&collect_model);
-        let attr_div = attr_el.clone();
-        wasm_bindgen_futures::future_to_promise(async move {
-            // Read map camera & renderedFeatureCount BEFORE sampleFrames moves the camera!
-            let (map_loaded, map_handle) = {
-                let m = model.borrow();
-                (m.map_loaded, m.map_handle.clone())
-            };
-            let attribution = attr_div
-                .text_content()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            let rendered_feature_count = if map_loaded {
-                queryRenderedFeatureCount(&map_handle)
-                    .as_f64()
-                    .map(|n| n as usize)
-            } else {
-                None
-            };
-            let camera = if map_loaded {
-                let cam_js = getCamera(&map_handle);
-                serde_wasm_bindgen::from_value::<CameraDiag>(cam_js).ok()
-            } else {
-                None
-            };
-
-            let map_diag = MapDiag {
-                loaded: map_loaded,
-                style_url: Some(STYLE_URL.to_string()),
-                attribution,
-                rendered_feature_count,
-                camera,
-            };
-
-            let frames = if map_loaded && frame_sample_ms > 0.0 {
-                let raw = sampleFrames(&map_handle, frame_sample_ms).await;
-                if raw.is_null() || raw.is_undefined() {
-                    None
+    let on_collect =
+        Closure::<dyn FnMut(f64) -> js_sys::Promise>::new(move |frame_sample_ms: f64| {
+            let model = Rc::clone(&collect_model);
+            let attr_div = attr_el.clone();
+            wasm_bindgen_futures::future_to_promise(async move {
+                // Read map camera & renderedFeatureCount BEFORE sampleFrames moves the camera!
+                let (map_loaded, map_handle) = {
+                    let m = model.borrow();
+                    (m.map_loaded, m.map_handle.clone())
+                };
+                let attribution = attr_div
+                    .text_content()
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty());
+                let rendered_feature_count = if map_loaded {
+                    queryRenderedFeatureCount(&map_handle)
+                        .as_f64()
+                        .map(|n| n as usize)
                 } else {
-                    let duration_ms = js_f64(&raw, "durationMs").unwrap_or(0.0);
-                    let render_times = js_f64_vec(&raw, "renderTimes");
-                    let idle_raf = js_f64(&raw, "idleRafCadenceFps").unwrap_or(0.0);
-                    Some(build_frame_sample(duration_ms, &render_times, idle_raf))
-                }
-            } else {
-                None
-            };
-
-            let shadow_geojson_js = if map_loaded {
-                getShadowSourceData(&map_handle).await
-            } else {
-                JsValue::NULL
-            };
-            let grid_geojson_js = if map_loaded {
-                getGridSourceData(&map_handle).await
-            } else {
-                JsValue::NULL
-            };
-
-            let diag = {
-                let m = model.borrow();
-                let obstacle_count = m.loaded_scene.as_ref().map(|ls| ls.building_count);
-                let terrain_status = m
-                    .loaded_scene
-                    .as_ref()
-                    .and_then(|ls| ls.sources.iter().find(|s| s.kind == SourceKind::Terrain))
-                    .map(|t| match &t.detail {
-                        Some(d) => format!("{}: {d}", t.status.as_str()),
-                        None => t.status.as_str().to_string(),
-                    });
-
-                let mut provider_failures = Vec::new();
-                if let Some(ls) = &m.loaded_scene {
-                    for f in &ls.failures {
-                        provider_failures.push(f.display_text());
-                    }
-                }
-                if let Some(an) = &m.analysis {
-                    for f in &an.failures {
-                        provider_failures.push(f.display_text());
-                    }
-                }
-                if let Some(err) = &m.scene_load_error {
-                    provider_failures.push(err.clone());
-                }
-                if let Some(err) = &m.analysis_error {
-                    provider_failures.push(err.clone());
-                }
-                if let Some(err) = &m.shadow_failure {
-                    provider_failures.push(err.clone());
-                }
-                for f in &m.shadow_limitations {
-                    provider_failures.push(f.display_text());
-                }
-
-                let mut query_timings_ms = BTreeMap::new();
-                if let Some(ls) = &m.loaded_scene {
-                    query_timings_ms.insert("sceneBuildingsMs".into(), ls.timings_ms.buildings);
-                    query_timings_ms.insert("sceneTerrainMs".into(), ls.timings_ms.terrain);
-                    query_timings_ms.insert("sceneTotalMs".into(), ls.timings_ms.total);
-                }
-                if let Some(an) = &m.analysis {
-                    query_timings_ms.insert("analysisVisibilityMs".into(), an.timings_ms.visibility);
-                    query_timings_ms.insert("analysisExposureMs".into(), an.timings_ms.exposure);
-                }
-                if let Some(ann) = &m.annual_analysis {
-                    query_timings_ms.insert("analysisAnnualMs".into(), ann.elapsed_ms);
-                }
-
-                let selected_quality = m
-                    .selected_building_id
-                    .as_ref()
-                    .and_then(|sel| {
-                        m.loaded_scene
-                            .as_ref()?
-                            .scene
-                            .buildings
-                            .iter()
-                            .find(|b| &b.id == sel)
-                    })
-                    .map(building_quality_summary);
-
-                let terrain_ref = m
-                    .loaded_scene
-                    .as_ref()
-                    .and_then(|ls| ls.terrain_ref.as_ref());
-
-                let quality = QualityDiag {
-                    selected_quality,
-                    terrain_model: terrain_ref.map(|tr| tr.model.as_str().to_string()),
-                    terrain_resolution_metres: terrain_ref.map(|tr| tr.resolution_metres),
-                    conflict_count: m.loaded_scene.as_ref().map(|ls| ls.conflict_count),
-                    overlay_on: m.quality_overlay_on,
+                    None
+                };
+                let camera = if map_loaded {
+                    let cam_js = getCamera(&map_handle);
+                    serde_wasm_bindgen::from_value::<CameraDiag>(cam_js).ok()
+                } else {
+                    None
                 };
 
-                let mut reasons = BTreeMap::new();
-                if frames.is_none() {
-                    reasons.insert(
-                        "frames".into(),
-                        "frame sampling skipped or map absent".into(),
-                    );
-                }
-                if obstacle_count.is_none() {
-                    reasons.insert(
-                        "obstacleCount".into(),
-                        "no scene loaded yet at this location".into(),
-                    );
-                }
-                if terrain_status.is_none() {
-                    reasons.insert(
-                        "terrainStatus".into(),
-                        "no scene loaded yet at this location".into(),
-                    );
-                }
+                let map_diag = MapDiag {
+                    loaded: map_loaded,
+                    style_url: Some(STYLE_URL.to_string()),
+                    attribution,
+                    rendered_feature_count,
+                    camera,
+                };
 
-                let active_backend = m
-                    .spatial_grid
-                    .as_ref()
-                    .map(|g| g.backend.as_str())
-                    .unwrap_or("cpu");
+                let frames = if map_loaded && frame_sample_ms > 0.0 {
+                    let raw = sampleFrames(&map_handle, frame_sample_ms).await;
+                    if raw.is_null() || raw.is_undefined() {
+                        None
+                    } else {
+                        let duration_ms = js_f64(&raw, "durationMs").unwrap_or(0.0);
+                        let render_times = js_f64_vec(&raw, "renderTimes");
+                        let idle_raf = js_f64(&raw, "idleRafCadenceFps").unwrap_or(0.0);
+                        Some(build_frame_sample(duration_ms, &render_times, idle_raf))
+                    }
+                } else {
+                    None
+                };
 
-                Diagnostics {
-                    ready: m.map_loaded,
-                    state: Some(m.state.clone()),
-                    param_errors: m.param_errors.clone(),
-                    map: map_diag,
-                    errors: js_string_array(&getCapturedErrors()),
-                    unhandled_rejections: js_string_array(&getCapturedRejections()),
-                    frames,
-                    obstacle_count,
-                    terrain_status,
-                    provider_failures,
-                    backend: active_backend,
-                    sun: m.current_sun(),
-                    query_timings_ms,
-                    analysis: m.analysis.clone(),
-                    annual_analysis: m.annual_analysis.clone(),
-                    spatial_grid: m.spatial_grid.clone(),
-                    quality,
-                    reasons,
-                }
-            };
+                let shadow_geojson_js = if map_loaded {
+                    getShadowSourceData(&map_handle).await
+                } else {
+                    JsValue::NULL
+                };
+                let grid_geojson_js = if map_loaded {
+                    getGridSourceData(&map_handle).await
+                } else {
+                    JsValue::NULL
+                };
 
-            let json_str = serde_json::to_string(&diag)
-                .map_err(|e| JsValue::from_str(&format!("serialize diagnostics: {e}")))?;
-            let obj = js_sys::JSON::parse(&json_str)?;
-            js_sys::Reflect::set(&obj, &JsValue::from_str("shadowGeoJson"), &shadow_geojson_js)?;
-            js_sys::Reflect::set(&obj, &JsValue::from_str("gridGeoJson"), &grid_geojson_js)?;
-            Ok(obj)
-        })
-    });
+                let diag = {
+                    let m = model.borrow();
+                    let obstacle_count = m.loaded_scene.as_ref().map(|ls| ls.building_count);
+                    let terrain_status = m
+                        .loaded_scene
+                        .as_ref()
+                        .and_then(|ls| ls.sources.iter().find(|s| s.kind == SourceKind::Terrain))
+                        .map(|t| match &t.detail {
+                            Some(d) => format!("{}: {d}", t.status.as_str()),
+                            None => t.status.as_str().to_string(),
+                        });
+
+                    let mut provider_failures = Vec::new();
+                    if let Some(ls) = &m.loaded_scene {
+                        for f in &ls.failures {
+                            provider_failures.push(f.display_text());
+                        }
+                    }
+                    if let Some(an) = &m.analysis {
+                        for f in &an.failures {
+                            provider_failures.push(f.display_text());
+                        }
+                    }
+                    if let Some(err) = &m.scene_load_error {
+                        provider_failures.push(err.clone());
+                    }
+                    if let Some(err) = &m.analysis_error {
+                        provider_failures.push(err.clone());
+                    }
+                    if let Some(err) = &m.shadow_failure {
+                        provider_failures.push(err.clone());
+                    }
+                    for f in &m.shadow_limitations {
+                        provider_failures.push(f.display_text());
+                    }
+
+                    let mut query_timings_ms = BTreeMap::new();
+                    if let Some(ls) = &m.loaded_scene {
+                        query_timings_ms.insert("sceneBuildingsMs".into(), ls.timings_ms.buildings);
+                        query_timings_ms.insert("sceneTerrainMs".into(), ls.timings_ms.terrain);
+                        query_timings_ms.insert("sceneTotalMs".into(), ls.timings_ms.total);
+                    }
+                    if let Some(an) = &m.analysis {
+                        query_timings_ms
+                            .insert("analysisVisibilityMs".into(), an.timings_ms.visibility);
+                        query_timings_ms
+                            .insert("analysisExposureMs".into(), an.timings_ms.exposure);
+                    }
+                    if let Some(ann) = &m.annual_analysis {
+                        query_timings_ms.insert("analysisAnnualMs".into(), ann.elapsed_ms);
+                    }
+
+                    let selected_quality = m
+                        .selected_building_id
+                        .as_ref()
+                        .and_then(|sel| {
+                            m.loaded_scene
+                                .as_ref()?
+                                .scene
+                                .buildings
+                                .iter()
+                                .find(|b| &b.id == sel)
+                        })
+                        .map(building_quality_summary);
+
+                    let terrain_ref = m
+                        .loaded_scene
+                        .as_ref()
+                        .and_then(|ls| ls.terrain_ref.as_ref());
+
+                    let quality = QualityDiag {
+                        selected_quality,
+                        terrain_model: terrain_ref.map(|tr| tr.model.as_str().to_string()),
+                        terrain_resolution_metres: terrain_ref.map(|tr| tr.resolution_metres),
+                        conflict_count: m.loaded_scene.as_ref().map(|ls| ls.conflict_count),
+                        overlay_on: m.quality_overlay_on,
+                    };
+
+                    let mut reasons = BTreeMap::new();
+                    if frames.is_none() {
+                        reasons.insert(
+                            "frames".into(),
+                            "frame sampling skipped or map absent".into(),
+                        );
+                    }
+                    if obstacle_count.is_none() {
+                        reasons.insert(
+                            "obstacleCount".into(),
+                            "no scene loaded yet at this location".into(),
+                        );
+                    }
+                    if terrain_status.is_none() {
+                        reasons.insert(
+                            "terrainStatus".into(),
+                            "no scene loaded yet at this location".into(),
+                        );
+                    }
+
+                    let active_backend = m
+                        .spatial_grid
+                        .as_ref()
+                        .map(|g| g.backend.as_str())
+                        .unwrap_or("cpu");
+
+                    Diagnostics {
+                        ready: m.map_loaded,
+                        state: Some(m.state.clone()),
+                        param_errors: m.param_errors.clone(),
+                        map: map_diag,
+                        errors: js_string_array(&getCapturedErrors()),
+                        unhandled_rejections: js_string_array(&getCapturedRejections()),
+                        frames,
+                        obstacle_count,
+                        terrain_status,
+                        provider_failures,
+                        backend: active_backend,
+                        sun: m.current_sun(),
+                        query_timings_ms,
+                        analysis: m.analysis.clone(),
+                        annual_analysis: m.annual_analysis.clone(),
+                        spatial_grid: m.spatial_grid.clone(),
+                        quality,
+                        reasons,
+                    }
+                };
+
+                let json_str = serde_json::to_string(&diag)
+                    .map_err(|e| JsValue::from_str(&format!("serialize diagnostics: {e}")))?;
+                let obj = js_sys::JSON::parse(&json_str)?;
+                js_sys::Reflect::set(
+                    &obj,
+                    &JsValue::from_str("shadowGeoJson"),
+                    &shadow_geojson_js,
+                )?;
+                js_sys::Reflect::set(&obj, &JsValue::from_str("gridGeoJson"), &grid_geojson_js)?;
+                Ok(obj)
+            })
+        });
 
     let paint_model = Rc::clone(model_rc);
     let on_wait_for_paint = Closure::<dyn FnMut() -> js_sys::Promise>::new(move || {

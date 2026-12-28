@@ -192,7 +192,14 @@ fn build_quality_scene() -> VerifyScene {
         dataset: Some("Munich LoD2".to_string()),
         version: None,
     };
-    let mut authoritative = building("q-authoritative", HeightQuality::Surveyed, -30.0, 15.0, 8.0, 22.0);
+    let mut authoritative = building(
+        "q-authoritative",
+        HeightQuality::Surveyed,
+        -30.0,
+        15.0,
+        8.0,
+        22.0,
+    );
     authoritative.source = Source {
         provider: "cityjson".to_string(),
         source_id: "q-authoritative".to_string(),
@@ -242,7 +249,12 @@ fn build_quality_scene() -> VerifyScene {
     };
     derived.height_method = Some(HeightMethod::Levels);
     derived.quality = Some(BuildingQuality {
-        footprint: data_quality(DataQualityLevel::Explicit, osm_plain.clone(), vec![], vec![]),
+        footprint: data_quality(
+            DataQualityLevel::Explicit,
+            osm_plain.clone(),
+            vec![],
+            vec![],
+        ),
         height: data_quality(
             DataQualityLevel::Derived,
             osm_plain.clone(),
@@ -254,7 +266,10 @@ fn build_quality_scene() -> VerifyScene {
         ),
         roof: None,
     });
-    derived.merged_from = Some(vec![DataSourceRef::new("osm", Some("q-derived".to_string()))]);
+    derived.merged_from = Some(vec![DataSourceRef::new(
+        "osm",
+        Some("q-derived".to_string()),
+    )]);
 
     let conflict_selected = DataSourceRef::new("osm", Some("q-conflict".to_string()));
     let conflict_alternative = DataSourceRef::new("overture", Some("q-conflict".to_string()));
@@ -265,7 +280,12 @@ fn build_quality_scene() -> VerifyScene {
     };
     conflict.height_method = Some(HeightMethod::ExplicitTag);
     conflict.quality = Some(BuildingQuality {
-        footprint: data_quality(DataQualityLevel::Explicit, osm_plain.clone(), vec![], vec![]),
+        footprint: data_quality(
+            DataQualityLevel::Explicit,
+            osm_plain.clone(),
+            vec![],
+            vec![],
+        ),
         height: DataQualityResult {
             level: DataQualityLevel::Explicit,
             issues: vec![DataQualityIssue::ProviderConflict],
@@ -295,16 +315,30 @@ fn build_quality_scene() -> VerifyScene {
     };
     defaulted.height_method = Some(HeightMethod::FallbackConstant);
     defaulted.quality = Some(BuildingQuality {
-        footprint: data_quality(DataQualityLevel::Explicit, osm_plain.clone(), vec![], vec![]),
+        footprint: data_quality(
+            DataQualityLevel::Explicit,
+            osm_plain.clone(),
+            vec![],
+            vec![],
+        ),
         height: data_quality(
             DataQualityLevel::Default,
             osm_plain.clone(),
-            vec![DataQualityIssue::MissingHeight, DataQualityIssue::DefaultHeight],
-            vec!["no provider stated a height; blanket 8 m default applied during selection".to_string()],
+            vec![
+                DataQualityIssue::MissingHeight,
+                DataQualityIssue::DefaultHeight,
+            ],
+            vec![
+                "no provider stated a height; blanket 8 m default applied during selection"
+                    .to_string(),
+            ],
         ),
         roof: None,
     });
-    defaulted.merged_from = Some(vec![DataSourceRef::new("osm", Some("q-default".to_string()))]);
+    defaulted.merged_from = Some(vec![DataSourceRef::new(
+        "osm",
+        Some("q-default".to_string()),
+    )]);
 
     let cityjson_plain = DataSourceRef::new("cityjson", None);
     let mut geometry_derived =
@@ -325,7 +359,10 @@ fn build_quality_scene() -> VerifyScene {
             DataQualityLevel::Derived,
             cityjson_plain,
             vec![],
-            vec!["extent of the source's own LoD 1 geometry (maxZ - minZ), not a stated height".to_string()],
+            vec![
+                "extent of the source's own LoD 1 geometry (maxZ - minZ), not a stated height"
+                    .to_string(),
+            ],
         ),
         roof: None,
     });
@@ -349,7 +386,12 @@ fn build_quality_scene() -> VerifyScene {
         crown_diameter_metres: None,
         leaf_type: Some(LeafType::Broadleaved),
         quality: Some(VegetationQuality {
-            geometry: data_quality(DataQualityLevel::Explicit, osm_plain.clone(), vec![], vec![]),
+            geometry: data_quality(
+                DataQualityLevel::Explicit,
+                osm_plain.clone(),
+                vec![],
+                vec![],
+            ),
             height: data_quality(
                 DataQualityLevel::Inferred,
                 osm_plain.clone(),
@@ -360,7 +402,10 @@ fn build_quality_scene() -> VerifyScene {
                 DataQualityLevel::Inferred,
                 osm_plain,
                 vec![DataQualityIssue::ApproximateTransmission],
-                vec!["broadleaved canopy in leaf approximated at 15% direct-beam transmission".to_string()],
+                vec![
+                    "broadleaved canopy in leaf approximated at 15% direct-beam transmission"
+                        .to_string(),
+                ],
             ),
         }),
     };
@@ -428,8 +473,22 @@ pub fn verify_scene(id: &str) -> Option<VerifyScene> {
             let scene = Scene {
                 origin: ORIGIN,
                 buildings: vec![
-                    building("b-surveyed", HeightQuality::Surveyed, -40.0, 20.0, 10.0, 18.0),
-                    building("b-explicit", HeightQuality::Explicit, -10.0, 20.0, 8.0, 12.0),
+                    building(
+                        "b-surveyed",
+                        HeightQuality::Surveyed,
+                        -40.0,
+                        20.0,
+                        10.0,
+                        18.0,
+                    ),
+                    building(
+                        "b-explicit",
+                        HeightQuality::Explicit,
+                        -10.0,
+                        20.0,
+                        8.0,
+                        12.0,
+                    ),
                     building("b-levels", HeightQuality::Levels, 20.0, 20.0, 8.0, 15.0),
                     building("b-inferred", HeightQuality::Inferred, 40.0, -10.0, 9.0, 9.0),
                     building("b-default", HeightQuality::Default, 0.0, -30.0, 7.0, 6.0),
@@ -447,11 +506,7 @@ pub fn verify_scene(id: &str) -> Option<VerifyScene> {
             let m_per_deg_lon = 111_320.0 * (ORIGIN.lat * PI / 180.0).cos();
             let ridge_lon = ORIGIN.lon - 800.0 / m_per_deg_lon;
             let grid = synthetic_elevation_grid(11, 64, |lon, _lat| {
-                if lon < ridge_lon {
-                    RIDGE_HEIGHT_M
-                } else {
-                    0.0
-                }
+                if lon < ridge_lon { RIDGE_HEIGHT_M } else { 0.0 }
             });
             let terrain_input = TerrainInput {
                 grid,
@@ -564,9 +619,7 @@ mod tests {
         assert_eq!(tr.model, TerrainModel::Dsm);
         assert_eq!(tr.resolution_metres, 30.0);
         assert_eq!(tr.vertical_datum.as_deref(), Some("EGM96"));
-        assert!(
-            q.loaded.terrain_quality.as_ref().unwrap().assumptions[0].contains("double-count")
-        );
+        assert!(q.loaded.terrain_quality.as_ref().unwrap().assumptions[0].contains("double-count"));
     }
 
     #[test]
