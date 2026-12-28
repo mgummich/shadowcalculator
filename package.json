@@ -16,7 +16,7 @@
     "verify:full": "npm run verify && npm run test:e2e"
   },
   "dependencies": {
-    "maplibre-gl": "^5.24.1"
+    "maplibre-gl": "^6.23.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.55.0",
