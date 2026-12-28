@@ -1,0 +1,20 @@
+[package]
+name = "opensun-validation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+opensun-data-model.workspace = true
+opensun-geometry.workspace = true
+opensun-shadow-cpu.workspace = true
+opensun-solar.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+opensun-analysis.workspace = true
+opensun-provider-cityjson.workspace = true
+opensun-provider-osm.workspace = true
+opensun-provider-overture.workspace = true
+opensun-terrain.workspace = true
+serde.workspace = true

@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { lonLatToEnu } from "@opensun/geometry";
+import { lonLatToEnu } from "./wgs84";
 import { getShadowGeoJson, runScenario, VERIFY_SCENE_ORIGIN } from "./harness";
 
 /**

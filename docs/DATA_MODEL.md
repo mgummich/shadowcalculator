@@ -1,7 +1,7 @@
 # OpenSun Data Model
 
-`packages/data-model` is the authoritative normalised world model. Providers
-converge here; everything downstream consumes these types and trusts them.
+`crates/data-model` (`opensun-data-model`) is the authoritative normalised world model in Rust.
+Providers converge here; everything downstream consumes these types and trusts them.
 
 ## Units and frames
 
@@ -13,43 +13,39 @@ converge here; everything downstream consumes these types and trusts them.
 | Geometry coordinates | **WGS84 lon/lat degrees** (GeoJSON), in `Position` and `SceneOrigin` |
 
 The model stores geographic coordinates, not metres. The local ENU metric frame
-is a downstream projection performed in `packages/geometry`, anchored at
+is a downstream projection performed in `crates/geometry` (`opensun-geometry`), anchored at
 `Scene.origin`; no ENU value is ever stored here. Degrees appear only in
 coordinates — every other angle downstream is radians.
 
-Heights are metres above ground, not above the ellipsoid: `baseHeight` is the
-ground-relative bottom of the obstacle, `roofHeight` / `topHeight` its top.
+Heights are metres above ground, not above the ellipsoid: `base_height` is the
+ground-relative bottom of the obstacle, `roof_height` / `top_height` its top.
 Ground elevation itself comes from the DEM identified by `Scene.terrain`.
 
 ## Types
 
-Geometry (hand-written minimal GeoJSON subset, no dependency):
-`Position`, `Point`, `LineString`, `Polygon`, `MultiPolygon`, `Geometry`.
-`Position` is `readonly number[]` holding `[lon, lat]` or `[lon, lat, altitude]`;
-validators enforce the length, finiteness and lon/lat ranges, so the looser type
-costs nothing at the boundary. Polygon rings are outer-first, closed, >= 4
-positions and >= 3 distinct positions. `MultiPoint`, `MultiLineString` and
-`GeometryCollection` are absent until a provider actually produces one.
+Geometry (hand-written minimal GeoJSON subset, no external geo dependency):
+`Position`, `Footprint`, `Geometry`.
+`Position` is `Vec<f64>` holding `[lon, lat]` or `[lon, lat, altitude]`;
+boundary validators enforce the length (`2` or `3`), finiteness, and lon/lat ranges.
+Polygon rings are outer-first, closed, `>= 4` positions and `>= 3` distinct positions.
 
-- `BuildingObstacle` — `footprint` (Polygon | MultiPolygon), `baseHeight`,
-  `roofHeight`, `heightQuality`, `source`.
-- `VegetationObstacle` — `geometry`, `baseHeight`, `topHeight`,
-  `transmission.direct` (0..1 fraction of the direct beam passing through the
-  canopy), optional `phenology`, `source`.
+- `BuildingObstacle` — `footprint` (`Polygon` | `MultiPolygon`), `base_height`,
+  `roof_height`, `height_quality`, `source`, plus Phase 2 provenance (`quality`,
+  `height_method`, `roof`, `conflicts`, `merged_from`).
+- `VegetationObstacle` — `geometry`, `base_height`, `top_height`,
+  `transmission.direct` (`0..=1` fraction of the direct beam passing through the
+  canopy), optional `phenology`, `source`, plus Phase 2 metadata (`kind`,
+  `crown_diameter_metres`, `leaf_type`, `quality`).
 - `Scene` — `origin` (lon/lat, the anchor a consumer projects ENU from),
   `buildings`, `vegetation`, optional `terrain: TerrainRef` (`provider`,
-  `datasetId`, `resolutionMetres`). `TerrainRef` identifies the DEM only;
-  samples live in `packages/terrain`.
-- `Source` — `{ provider, sourceId }`. Travels with every obstacle to the UI.
+  `dataset_id`, `resolution_metres`, `model`, `vertical_datum`, `version`, `quality`).
+  `TerrainRef` identifies the DEM only; elevation grids live in `crates/terrain`.
+- `Source` — `{ provider, source_id }`. Travels with every obstacle to the UI.
 
-`Scene`, `SceneOrigin` and `TerrainRef` have no validator by design: a scene is
+`Scene`, `SceneOrigin`, and `TerrainRef` have no JSON validator by design: a scene is
 assembled inside the application from obstacles that already passed the boundary
-validators, so it never crosses a trust boundary. That stops being true the
-moment an origin comes from user-supplied data — URL parameters, persisted
-state, a saved project file. `apps/web` already reads lon/lat from
-`URLSearchParams` with only a finiteness check; whichever module does that must
-validate the range there, or `parseScene` must be added here and called on that
-path.
+validators. User-supplied origins from URL query strings are validated strictly at
+the URL boundary in `crates/opensun-web/src/params.rs` (`parse_params_with_fallback`).
 
 ## Phenology
 
@@ -86,58 +82,64 @@ without a valid `heightQuality` is rejected as `malformed-input`.
 
 ## Failure model
 
-```ts
-type Failure =
-  | { kind: "malformed-input"; detail: string; source?: string }
-  | { kind: "provider-unavailable"; detail: string; provider: string }
-  | { kind: "unsupported-capability"; detail: string }
-  | { kind: "data-limitation"; detail: string; marchedMetres?: number; maxDistanceMetres?: number }
-type Result<T> = { ok: true; value: T } | { ok: false; failure: Failure }
+```rust
+pub enum Failure {
+    MalformedInput { detail: String, source: Option<String> },
+    ProviderUnavailable { detail: String, provider: String },
+    UnsupportedCapability { detail: String },
+    DataLimitation {
+        detail: String,
+        marched_metres: Option<f64>,
+        max_distance_metres: Option<f64>,
+    },
+}
+
+pub type OpenSunResult<T> = Result<T, Failure>;
 ```
 
-`marchedMetres`/`maxDistanceMetres` are set only on a terrain-march truncation
-(`TerrainHorizon.truncation`), as numbers, so a caller collapsing many
+`marched_metres` / `max_distance_metres` are set only on a terrain-march truncation
+(`TerrainHorizon::truncation`), as `f64`, so a caller collapsing many
 per-azimuth truncations into one summary line never has to parse `detail`.
 
-`ok(value)` and `err(failure)` are exported so every package constructs these the
-same way. Expected failures are returned; programming errors throw. This module
-only ever emits `malformed-input`; the other kinds belong to providers and
-engines.
+Expected domain/boundary failures return `Err(Failure)`; programming errors use assertions/panics.
+`opensun-data-model` boundary validators emit `Failure::MalformedInput`; the other variants belong
+to providers and engines.
 
 ## Validation boundary
 
-Validate at the boundary, once: raw external GeoJSON-ish input -> obstacle.
+Validate at the boundary, once: raw external GeoJSON/JSON `serde_json::Value` -> obstacle.
 
-```ts
-parseBuildingObstacle(input: unknown): Result<BuildingObstacle>
-parseVegetationObstacle(input: unknown): Result<VegetationObstacle>
+```rust
+pub fn parse_building_obstacle(input: &Value) -> OpenSunResult<BuildingObstacle>
+pub fn parse_vegetation_obstacle(
+    input: &Value,
+    quality_override: Option<VegetationQuality>,
+) -> OpenSunResult<VegetationObstacle>
+pub fn parse_polygon_rings(coords: &Value, at: &str) -> OpenSunResult<Vec<Vec<Position>>>
+pub fn parse_footprint_value(input: &Value, at: &str) -> OpenSunResult<Footprint>
 ```
 
-These two are the entire public surface of the *world-model* validators.
-`parsePolygonRings` is also exported: it is the single implementation of the ring
-rules (closed, >= 3 distinct positions, 2-3 finite in-range numbers), and a
-provider parsing a GeoJSON-shaped geometry must apply those rules rather than a
-second copy of them — `provider-overture` does exactly that. Everything else in
-`validate.ts` is internal.
+`parse_polygon_rings` and `parse_footprint_value` are the single shared implementation of the ring
+rules (closed, `>= 3` distinct positions, `2`–`3` finite in-range numbers), reused directly by
+`opensun-provider-overture`. Everything else in `crates/data-model/src/validate.rs` is internal.
 
 Rejected, with `detail` naming the offending field path: non-object input;
 missing, blank or whitespace-only `id`, `source.provider` or `source.sourceId`
 (accepted strings are stored trimmed); missing or non-finite heights; a top at or
-below its base; missing or unknown `heightQuality`; unsupported geometry type
-(including `Point` as a building footprint); empty polygon/multipolygon
-coordinates; rings shorter than 4 positions, unclosed, or with fewer than 3
-distinct positions (which would collapse to zero-length edges downstream);
-positions that are not 2 or 3 finite numbers; longitude
-outside ±180 or latitude outside ±90; `LineString` with fewer than 2 positions;
-`transmission.direct` outside 0..1; non-integer or out-of-range day-of-year; a
-half-specified leaf-on window.
+below its base; missing or unknown `heightQuality`; malformed optional `quality`;
+unsupported geometry type (including `Point` as a building footprint); empty
+polygon/multipolygon coordinates; rings shorter than 4 positions, unclosed, or
+with fewer than 3 distinct positions; positions that are not 2 or 3 finite numbers;
+longitude outside ±180 or latitude outside ±90; `LineString` with fewer than 2
+positions; `transmission.direct` outside `0..=1`; non-integer or out-of-range
+day-of-year; a half-specified leaf-on window.
 
 Not checked, deliberately:
 
 - Ring winding order, self-intersection and hole containment.
 - Zero-area rings that are not caught by the distinct-position rule — a
   collinear ring such as `[[0,0],[1,1],[2,2],[0,0]]` has 3 distinct positions and
-  is accepted. Area and collinearity are `packages/geometry`'s concern.
+  is accepted. Area and collinearity are `crates/geometry`'s concern.
 - Height magnitude: `roofHeight: 1e12` is accepted. Plausibility filtering needs
   provider-specific knowledge (typical storey heights, dataset quirks) and
   belongs in the provider, which can also record the outcome in `heightQuality`.
@@ -158,21 +160,21 @@ renderer must not re-check it.
 raw provider data
   -> validate            (at the provider boundary, once)
   -> normalized candidate (BuildingCandidate — metres, WGS84, validated geometry)
-  -> identity / dedup     (conflateBuildings)
+  -> identity / dedup     (conflate_buildings)
   -> field-level selection
   -> final OpenSun feature (BuildingObstacle)
 ```
 
-Provider-specific schemas stop at the provider package. Nothing downstream of a
+Provider-specific schemas stop at the provider crate (`crates/provider-*`). Nothing downstream of a
 `BuildingCandidate` knows what Overpass, Overture or CityJSON look like, and
 analysis and rendering only ever see normalized world-model types.
 
 ## Quality dimensions are separate
 
-`packages/data-model/src/quality.ts` defines `DataQualityLevel`,
+`crates/data-model/src/quality.rs` defines `DataQualityLevel`,
 `DataQualityIssue`, `DataSourceRef` and `DataQualityResult` exactly as
 `AGENTS.md` specifies. A building carries `BuildingQuality { footprint, height,
-roof? }` and vegetation carries `VegetationQuality { geometry, height,
+roof }` and vegetation carries `VegetationQuality { geometry, height,
 transmission }`.
 
 There is deliberately **no single global confidence score**. An authoritative
@@ -198,7 +200,7 @@ reach the same level by different routes and the UI must be able to say which.
 | `type-inference` | 1 | `inferred` | OSM building-type table |
 | `fallback-constant` | 0 | `default` | selection, when nothing else exists |
 
-`HEIGHT_METHOD_LEVEL` is the authority: a provider may not hand-pick a level
+`HeightMethod::level()` is the authority: a provider may not hand-pick a level
 that its method does not justify. A value is never upgraded downstream.
 
 Making an `authoritative` claim is an **assumption**, and the value carries it:
@@ -221,7 +223,7 @@ would compete against another provider's measurement and could win by accident.
 
 ## Deduplication policy
 
-`conflateBuildings` groups candidates that describe the same real building.
+`conflate_buildings` (`crates/analysis/src/conflate.rs`) groups candidates that describe the same real building.
 Grouping is a union-find over two passes, in this order:
 
 1. **Trusted cross-reference.** A candidate naming another provider's id for the
@@ -264,7 +266,7 @@ may come from different providers.
 | Field | Order |
 | --- | --- |
 | footprint | best `DataQualityLevel`, then provider trust, then candidate id |
-| height | best `HEIGHT_METHOD_RANK`, then provider trust, then candidate id; blanket default if no candidate has one |
+| height | best `HeightMethod::rank()`, then provider trust, then candidate id; blanket default if no candidate has one |
 | roof | known shape over unknown, then quality level, then provider trust, then candidate id |
 
 `baseHeight` comes from whichever candidate won the height, so base and roof
@@ -308,14 +310,14 @@ separate building obstacles double-counts them. A consumer that cannot tell the
 two apart cannot avoid that error, which is why the field is mandatory rather
 than optional.
 
-The caveat is carried, not just displayed. `@opensun/terrain` authors the
-wording once, in `buildDemQuality`, and `prepareScene` forwards every terrain
+The caveat is carried, not just displayed. `opensun-terrain` authors the
+wording once, in `build_dem_quality`, and `prepare_scene` forwards every terrain
 quality assumption into the analysis `limitations`, so a shadow or exposure
 answer computed from a DSM — or from a mosaic whose surface is unclassified —
 says so in its own result. With no DEM at all, the result instead carries "no
 DEM supplied: the terrain horizon was not evaluated…".
 
-`resolutionMetres` is the **actual** ground resolution of the loaded grid at its
+`resolution_metres` is the **actual** ground resolution of the loaded grid at its
 zoom and latitude, not the dataset's nominal figure.
 
 ## Vegetation
@@ -325,3 +327,58 @@ zoom and latitude, not the dataset's nominal figure.
 `approximate-transmission` issue: nothing in OSM states canopy transmissivity,
 so every transmission value in this system is an assumption, and the assumption
 string names its actual provenance (or says plainly that it has none).
+
+---
+
+# Phase 3 & Phase 4 — Deciduous phenology, oriented surfaces, clear-sky irradiance, and static file import
+
+## Deciduous phenology evaluation (`opensun-shadow-cpu`)
+
+When `VegetationObstacle.phenology` (`[leafOnStart, leafOnEnd)`, UTC day-of-year `1..=366`,
+wrapping year turn when `leafOnEnd < leafOnStart` and empty when `leafOnStart == leafOnEnd`) is
+present:
+
+- Inside the leaf-on window: `transmission.direct` applies directly.
+- Outside the leaf-on window (leaf-off): bare-crown transmissivity
+  `max(transmission.direct, LEAF_OFF_TRANSMISSION)` (`0.55`, Konarska et al. 2014 urban deciduous
+  winter range `0.43–0.58`) applies, and a `data-limitation` assumption naming the window and
+  assumed bare-crown transmission is attached whenever a beam intersects that canopy.
+- When evaluated at bare `SunAngles` with no calendar timestamp: leaf-on `transmission.direct` is
+  used and a `data-limitation` states that phenology could not be evaluated without a date.
+
+## Oriented receiving surfaces (`SurfaceOrientation`)
+
+Any point query, daily exposure, or annual exposure may specify an outward planar
+`SurfaceOrientation { tilt_rad, azimuth_rad }` (`tilt_rad` in `[0, π]` from horizontal; `azimuth_rad`
+clockwise from North, matching solar azimuth):
+
+- Outward unit ENU normal: `(sin(tilt) * sin(az), sin(tilt) * cos(az), cos(tilt))`.
+- When `tilt_rad > 0` and `cos_incidence = s_ENU · n_ENU <= SELF_SHADE_COS_EPS` (`1e-12`, matching
+  `EPS_DIR` so exact 90° grazing self-shades deterministically) while the sun is above the geometric
+  horizon, the surface self-shades (`Occlusion::SurfaceSelfShaded { cos_incidence }`,
+  `attenuation = 0`, `direct_irradiance_wm2 = 0`).
+
+## Clear-sky direct beam irradiance & annual exposure
+
+- `SunPosition.earth_sun_distance_au` exposes the NREL SPA §3.2 VSOP87 orbital radius vector `R` (AU).
+- `opensun-solar::irradiance` computes extraterrestrial normal irradiance `E_0n = 1361 / R²`,
+  ICAO barometric pressure ratio `p(h) / p0`, Kasten & Young (1989) pressure-corrected absolute
+  optical air mass `AM_a = AM_r * (p(h) / p0)`, Ineichen & Perez (2002 + Erratum 73(4), 312)
+  clear-sky GHI & Direct Normal Irradiance (`DNI`, including the `bnci_2` empirical GHI cap; default
+  Linke turbidity `T_L = 3.0`), and Plane-of-Array direct beam irradiance
+  `POA = attenuation * DNI * max(0, cos_incidence)` (`W/m²`).
+- `Exposure` integrates `direct_irradiation_wh_per_m2` by the midpoint rule (`analyze_point` samples
+  `288` interior 5-minute midpoints across the 24 h solar day so polar day integrates to `24.0 h`
+  exact, matching `analyze_annual`).
+- `annual_exposure` / `analyze_annual` evaluates either 12 monthly representative solar days
+  (15th of each month scaled by month day count) or all `365`/`366` days of the year plus the four
+  astronomical cardinal days, reusing `PreparedScene` once and surfacing the clear-sky and
+  representative-day scaling assumptions in `limitations`.
+
+## User file import boundary (`import_provider_json`)
+
+`opensun-analysis::import_provider_json` accepts raw JSON text supplied at the UI file-import
+boundary, detects CityJSON (`type == "CityJSON"`), Overture (`FeatureCollection` or row array), or
+Overpass (`elements[]`), validates via the corresponding provider crate, retains the normalized
+`BuildingCandidate` list on `LoadedScene.candidates`, and conflates losslessly across sequential
+multi-provider imports through `conflate_buildings`.

@@ -1,0 +1,81 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/data-model",
+  "crates/solar",
+  "crates/geometry",
+  "crates/terrain",
+  "crates/provider-osm",
+  "crates/provider-overture",
+  "crates/provider-cityjson",
+  "crates/shadow-cpu",
+  "crates/analysis",
+  "crates/validation",
+  "crates/opensun-web",
+  "crates/xtask",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+opensun-data-model = { path = "crates/data-model" }
+opensun-solar = { path = "crates/solar" }
+opensun-geometry = { path = "crates/geometry" }
+opensun-terrain = { path = "crates/terrain" }
+opensun-provider-osm = { path = "crates/provider-osm" }
+opensun-provider-overture = { path = "crates/provider-overture" }
+opensun-provider-cityjson = { path = "crates/provider-cityjson" }
+opensun-shadow-cpu = { path = "crates/shadow-cpu" }
+opensun-analysis = { path = "crates/analysis" }
+
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+serde-wasm-bindgen = "0.6"
+web-sys = { version = "0.3", features = [
+  "AbortController",
+  "AbortSignal",
+  "Blob",
+  "BlobPropertyBag",
+  "CssStyleDeclaration",
+  "Document",
+  "DomTokenList",
+  "Element",
+  "ErrorEvent",
+  "Event",
+  "EventTarget",
+  "File",
+  "FileList",
+  "Headers",
+  "HtmlAnchorElement",
+  "HtmlButtonElement",
+  "HtmlCanvasElement",
+  "HtmlElement",
+  "HtmlInputElement",
+  "HtmlSelectElement",
+  "ImageBitmap",
+  "Location",
+  "MediaQueryList",
+  "MouseEvent",
+  "Node",
+  "NodeList",
+  "OffscreenCanvas",
+  "OffscreenCanvasRenderingContext2d",
+  "ImageData",
+  "Performance",
+  "PromiseRejectionEvent",
+  "Request",
+  "RequestInit",
+  "Response",
+  "UrlSearchParams",
+  "Window",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

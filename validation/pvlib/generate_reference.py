@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Generate the independent solar-position reference table for @opensun/solar.
+"""Generate the independent solar-position reference table for `opensun-solar` (`crates/solar`).
 
 Reference implementation: pvlib-python (BSD-3-Clause), `pvlib.solarposition.spa_python`,
 which is an independent implementation of the same published NREL SPA
 (Reda & Andreas, NREL/TP-560-34302). pvlib is used here for reference DATA only:
 no pvlib algorithm code is copied into this repository. The SPA coefficient tables in
-packages/solar/src/spa-tables.ts ARE extracted mechanically from pvlib by
+crates/solar/src/spa_tables.rs ARE extracted mechanically from pvlib by
 dump_tables.py - see THIRD_PARTY_NOTICES.md and docs/SCIENTIFIC_VALIDATION.md.
 
-    python3 -m venv venv && ./venv/bin/pip install pvlib
+    python3 -m venv venv && ./venv/bin/pip install -r validation/pvlib/requirements.txt
     ./venv/bin/python validation/pvlib/generate_reference.py
 
 Writes validation/pvlib/reference.json. Deterministic: the sweep uses a fixed seed.
 
-Conventions of the emitted data (matching the TypeScript API):
+Conventions of the emitted data (matching the `opensun-solar` geographic boundary):
   azimuth_deg           degrees, 0 = North, clockwise
   elevation_deg         degrees, GEOMETRIC (no refraction)
   apparent_elevation_deg degrees, refracted at 1013.25 hPa / 12 C

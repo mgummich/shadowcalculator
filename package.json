@@ -1,25 +1,27 @@
 {
   "name": "opensun",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "license": "Apache-2.0",
   "type": "module",
-  "workspaces": [
-    "apps/*",
-    "packages/*"
-  ],
   "scripts": {
-    "check:architecture": "node scripts/check-architecture.mjs",
-    "typecheck": "tsc -b && tsc -p e2e && tsc -p validation",
-    "test": "vitest run",
-    "dev": "npm run dev -w @opensun/web",
-    "build": "npm run build -w @opensun/web",
+    "check:architecture": "cargo xtask check-architecture",
+    "check:licenses": "cargo xtask check-licenses",
+    "typecheck": "tsc -p e2e",
+    "test": "cargo test --workspace",
+    "build": "cargo xtask build-web",
+    "dev": "cargo xtask build-web && cargo xtask serve --port 5173",
     "test:e2e": "playwright test",
-    "verify": "npm run check:architecture && npm run typecheck && npm test && npm run build",
+    "verify": "cargo xtask verify && npm run typecheck",
     "verify:full": "npm run verify && npm run test:e2e"
   },
+  "dependencies": {
+    "maplibre-gl": "^5.24.1"
+  },
   "devDependencies": {
-    "typescript": "^5.9.2",
-    "vitest": "^3.2.4"
+    "@playwright/test": "^1.55.0",
+    "@types/geojson": "^7946.0.16",
+    "@types/node": "^24.3.0",
+    "typescript": "^5.9.2"
   }
 }

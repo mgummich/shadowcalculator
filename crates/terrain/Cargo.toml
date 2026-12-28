@@ -1,0 +1,10 @@
+[package]
+name = "opensun-terrain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+opensun-data-model.workspace = true
+opensun-geometry.workspace = true
+serde.workspace = true
