@@ -145,11 +145,33 @@ pub const fn civil_from_days(days: i64) -> (i32, u8, u8) {
     (year as i32, m as u8, d as u8)
 }
 
+/// Minimum supported temporal integration step (`1/60` min = `1 s`), preventing sub-millisecond rounding loops.
+pub const MIN_TEMPORAL_INTERVAL_MINUTES: f64 = 1.0 / 60.0;
+
+/// Maximum samples permitted in a single temporal integration window (`366` days at 5-minute cadence).
+pub const MAX_TEMPORAL_SAMPLES: usize = 105_408;
+
 /// Convert UTC epoch milliseconds to `(year, month)` (month 1..=12).
 pub fn utc_year_month(timestamp_ms: f64) -> (i32, i32) {
     let days = (timestamp_ms / 86_400_000.0).floor() as i64;
     let (year, month, _) = civil_from_days(days);
     (year, i32::from(month))
+}
+
+/// Deterministic UTC day-of-year (`1..=366`) from UTC epoch milliseconds.
+pub fn utc_day_of_year(timestamp_ms: f64) -> u16 {
+    if !timestamp_ms.is_finite() {
+        return 1;
+    }
+    let days_f = (timestamp_ms / 86_400_000.0).floor();
+    // Clamp well inside i64 civil calendar bounds (-1_000_000..=1_000_000 years) to avoid overflow.
+    if !(-400_000_000.0..=400_000_000.0).contains(&days_f) {
+        return 1;
+    }
+    let days = days_f as i64;
+    let (year, _, _) = civil_from_days(days);
+    let jan1 = days_from_civil(year, 1, 1);
+    (days - jan1 + 1) as u16
 }
 
 /// ΔT = TT − UT1 in seconds, Espenak & Meeus polynomial expressions (NASA GSFC).

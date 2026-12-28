@@ -1,5 +1,5 @@
 //! Pure-Rust WebAssembly browser application (`opensun-web`), thin MapLibre GL bridge,
-//! Phase 4 UI controls, and `window.__opensun` E2E diagnostics seam.
+//! interactive solar analysis controls, and `window.__opensun` E2E diagnostics seam.
 
 pub mod app;
 pub mod attribution;

@@ -474,7 +474,7 @@ pub fn build_permalink_href(state: &AppState) -> String {
     format!("?{}", parts.join("&"))
 }
 
-/// Phase 4 oriented-surface presets (`0°` = horizontal up, `90°` = vertical wall; azimuth `0°` = North, clockwise).
+/// Oriented-surface presets (`0°` = horizontal up, `90°` = vertical wall; azimuth `0°` = North, clockwise).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SurfacePreset {
     Horizontal,

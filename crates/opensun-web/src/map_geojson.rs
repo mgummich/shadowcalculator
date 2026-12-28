@@ -191,7 +191,7 @@ pub fn buildings_quality_to_geojson(buildings: &[BuildingObstacle]) -> Value {
     })
 }
 
-/// Phase 4 3D vegetation fill-extrusion GeoJSON.
+/// 3D vegetation fill-extrusion GeoJSON.
 /// Emits only `Polygon` and `MultiPolygon` obstacles; skips `Point` and `LineString` without inventing geometry.
 pub fn vegetation_to_geojson(vegetation: &[VegetationObstacle]) -> Value {
     let mut features = Vec::new();

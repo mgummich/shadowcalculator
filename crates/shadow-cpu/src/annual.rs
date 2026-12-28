@@ -12,7 +12,8 @@ use crate::visibility::{
 use opensun_data_model::{Failure, OpenSunResult, Scene};
 use opensun_geometry::Vec3;
 use opensun_solar::{
-    DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, PvSpec, pv_yield_kwh_from_irradiation_wh,
+    DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, MAX_TEMPORAL_SAMPLES, MIN_TEMPORAL_INTERVAL_MINUTES,
+    PvSpec, pv_yield_kwh_from_irradiation_wh,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -107,28 +108,31 @@ fn format_date_utc(year: i32, month: u8, day: u8) -> String {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn evaluate_solar_day(
-    prepared: &PreparedScene,
+struct SolarDayContext<'a> {
+    prepared: &'a PreparedScene,
     origin: Vec3,
     ground_m: f64,
-    observer: &Observer,
-    terrain: Option<&TerrainInput>,
-    svf_cache: &mut BTreeMap<Vec<bool>, (f64, f64)>,
-    year: i32,
-    month: u8,
-    day: u8,
+    observer: &'a Observer,
+    terrain: Option<&'a TerrainInput>,
     interval_minutes: f64,
+}
+
+fn evaluate_solar_day(
+    ctx: &SolarDayContext<'_>,
+    date: (i32, u8, u8),
+    svf_cache: &mut BTreeMap<Vec<bool>, (f64, f64)>,
     collector: &mut LimitationCollector,
     total_samples: &mut usize,
 ) -> OpenSunResult<DayMetrics> {
+    let (year, month, day) = date;
     let utc_midnight = (days_from_civil(year, month, day) as f64) * DAY_MS;
-    let noon_utc = utc_midnight + HALF_DAY_MS - (observer.lon / 15.0) * HOUR_MS;
+    let noon_utc = utc_midnight + HALF_DAY_MS - (ctx.observer.lon / 15.0) * HOUR_MS;
     let start = noon_utc - HALF_DAY_MS;
     let end = noon_utc + HALF_DAY_MS;
 
     let doy = utc_day_of_year(noon_utc);
-    let leaf_mask: Vec<bool> = prepared
+    let leaf_mask: Vec<bool> = ctx
+        .prepared
         .vegetation
         .iter()
         .map(|v| v.phenology.is_none_or(|p| is_leaf_on_day(p, doy)))
@@ -137,20 +141,20 @@ fn evaluate_solar_day(
         cached
     } else {
         let pair = sky_view_with_leaf_mask(
-            prepared,
-            origin,
-            observer,
+            ctx.prepared,
+            ctx.origin,
+            ctx.observer,
             &leaf_mask,
             SkyViewOptions::default(),
-            terrain,
+            ctx.terrain,
         )?;
         svf_cache.insert(leaf_mask, pair);
         pair
     };
 
-    let step_ms = interval_minutes * 60_000.0;
+    let step_ms = ctx.interval_minutes * 60_000.0;
     let half_step_ms = step_ms / 2.0;
-    let dt_hours = interval_minutes / 60.0;
+    let dt_hours = ctx.interval_minutes / 60.0;
 
     let mut sunny_samples: usize = 0;
     let mut sum_irradiance_wm2 = 0.0;
@@ -158,22 +162,22 @@ fn evaluate_solar_day(
     let mut peak_direct_irradiance_wm2 = 0.0_f64;
     let mut peak_gti_wm2 = 0.0_f64;
 
-    let mut k: usize = 0;
-    loop {
+    for k in 0..=MAX_TEMPORAL_SAMPLES {
         let t = start + half_step_ms + (k as f64) * step_ms;
         if t >= end {
             break;
         }
         *total_samples += 1;
-        let resolved = resolve_sun_at_coords(observer.lon, observer.lat, When::Timestamp(t))?;
+        let resolved =
+            resolve_sun_at_coords(ctx.observer.lon, ctx.observer.lat, When::Timestamp(t))?;
         let v = visibility_sample_only(
-            prepared,
-            origin,
-            ground_m,
-            observer,
+            ctx.prepared,
+            ctx.origin,
+            ctx.ground_m,
+            ctx.observer,
             resolved,
             day_svf,
-            terrain,
+            ctx.terrain,
         )?;
         collector.record_all(v.limitations);
         if v.sunny {
@@ -183,7 +187,6 @@ fn evaluate_solar_day(
         sum_gti_wm2 += v.gti_wm2;
         peak_direct_irradiance_wm2 = peak_direct_irradiance_wm2.max(v.direct_irradiance_wm2);
         peak_gti_wm2 = peak_gti_wm2.max(v.gti_wm2);
-        k += 1;
     }
 
     Ok(DayMetrics {
@@ -220,17 +223,24 @@ pub fn annual_exposure(
         )));
     }
     if !request.interval_minutes.is_finite()
-        || request.interval_minutes <= 0.0
-        || request.interval_minutes > 1440.0
+        || !(MIN_TEMPORAL_INTERVAL_MINUTES..=1440.0).contains(&request.interval_minutes)
     {
         return Err(Failure::malformed(format!(
-            "intervalMinutes must be a finite value in (0, 1440], got {}",
+            "intervalMinutes must be finite in [{MIN_TEMPORAL_INTERVAL_MINUTES}, 1440], got {}",
             request.interval_minutes
         )));
     }
 
     let prepared = prepare_scene(scene, terrain)?;
     let (origin, ground_m) = observer_position_and_ground(scene, &request.observer, terrain)?;
+    let day_ctx = SolarDayContext {
+        prepared: &prepared,
+        origin,
+        ground_m,
+        observer: &request.observer,
+        terrain,
+        interval_minutes: request.interval_minutes,
+    };
 
     let mut svf_cache: BTreeMap<Vec<bool>, (f64, f64)> = BTreeMap::new();
 
@@ -252,16 +262,9 @@ pub fn annual_exposure(
                 let dim = days_in_month(request.year, month);
                 let dim_f = f64::from(dim);
                 let rep = evaluate_solar_day(
-                    &prepared,
-                    origin,
-                    ground_m,
-                    &request.observer,
-                    terrain,
+                    &day_ctx,
+                    (request.year, month, 15),
                     &mut svf_cache,
-                    request.year,
-                    month,
-                    15,
-                    request.interval_minutes,
                     &mut collector,
                     &mut total_samples,
                 )?;
@@ -297,16 +300,9 @@ pub fn annual_exposure(
                 let mut month_global_wh = 0.0;
                 for day in 1..=dim {
                     let dm = evaluate_solar_day(
-                        &prepared,
-                        origin,
-                        ground_m,
-                        &request.observer,
-                        terrain,
+                        &day_ctx,
+                        (request.year, month, day),
                         &mut svf_cache,
-                        request.year,
-                        month,
-                        day,
-                        request.interval_minutes,
                         &mut collector,
                         &mut total_samples,
                     )?;
@@ -346,16 +342,9 @@ pub fn annual_exposure(
         let dm = match cached {
             Some(m) => m,
             None => evaluate_solar_day(
-                &prepared,
-                origin,
-                ground_m,
-                &request.observer,
-                terrain,
+                &day_ctx,
+                (request.year, month, day),
                 &mut svf_cache,
-                request.year,
-                month,
-                day,
-                request.interval_minutes,
                 &mut collector,
                 &mut total_samples,
             )?,

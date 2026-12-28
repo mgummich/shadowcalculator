@@ -206,17 +206,18 @@ where
                 .unwrap_or(0.0_f64)
                 .max(0.0_f64);
             let tl = r.linke_turbidity.unwrap_or(DEFAULT_LINKE_TURBIDITY);
-            let (iso_wh_coeff, diff_refl_wh_coeff, unshaded_beam_ratio) = compute_day_gti_coeffs(
-                center_lon,
-                center_lat,
-                center_elev_m,
-                sample_start,
-                sample_end,
-                step_ms,
-                dt_hours,
-                r.surface,
-                tl,
-            );
+            let (iso_wh_coeff, diff_refl_wh_coeff, unshaded_beam_ratio) =
+                compute_day_gti_coeffs(DayGtiQuery {
+                    lon: center_lon,
+                    lat: center_lat,
+                    elevation_metres: center_elev_m,
+                    sample_start,
+                    sample_end,
+                    step_ms,
+                    dt_hours,
+                    surface: r.surface,
+                    linke_turbidity: tl,
+                });
 
             let mut min_sh = f64::INFINITY;
             let mut max_sh = f64::NEG_INFINITY;
@@ -298,8 +299,8 @@ where
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn compute_day_gti_coeffs(
+#[derive(Debug, Clone, Copy)]
+struct DayGtiQuery {
     lon: f64,
     lat: f64,
     elevation_metres: f64,
@@ -309,7 +310,9 @@ fn compute_day_gti_coeffs(
     dt_hours: f64,
     surface: Option<SurfaceOrientation>,
     linke_turbidity: f64,
-) -> (f64, f64, f64) {
+}
+
+fn compute_day_gti_coeffs(q: DayGtiQuery) -> (f64, f64, f64) {
     let mut iso_wh_coeff = 0.0_f64;
     let mut diff_refl_wh_coeff = 0.0_f64;
     let mut unshaded_direct_wh = 0.0_f64;
@@ -317,13 +320,13 @@ fn compute_day_gti_coeffs(
 
     let mut k: usize = 0;
     loop {
-        let t = sample_start + ((k as f64) * step_ms).round();
-        if t > sample_end {
+        let t = q.sample_start + ((k as f64) * q.step_ms).round();
+        if t > q.sample_end {
             break;
         }
         let pos = get_sun_position(SunPositionInput {
-            latitude: lat,
-            longitude: lon,
+            latitude: q.lat,
+            longitude: q.lon,
             timestamp: t,
         });
         if pos.altitude > 0.0 {
@@ -331,44 +334,44 @@ fn compute_day_gti_coeffs(
                 altitude_rad: pos.altitude,
                 azimuth_rad: pos.azimuth,
                 attenuation: 0.0,
-                surface,
+                surface: q.surface,
                 svf_horizontal: 0.0,
                 svf_surface: 1.0,
                 albedo: DEFAULT_ALBEDO,
                 earth_sun_distance_au: pos.earth_sun_distance_au,
-                elevation_metres,
-                linke_turbidity,
+                elevation_metres: q.elevation_metres,
+                linke_turbidity: q.linke_turbidity,
             }) {
-                iso_wh_coeff += shaded_iso.poa_diffuse_isotropic_wm2 * dt_hours;
+                iso_wh_coeff += shaded_iso.poa_diffuse_isotropic_wm2 * q.dt_hours;
             }
             if let Ok(shaded_refl) = global_tilted_irradiance(GlobalTiltedIrradianceInput {
                 altitude_rad: pos.altitude,
                 azimuth_rad: pos.azimuth,
                 attenuation: 0.0,
-                surface,
+                surface: q.surface,
                 svf_horizontal: 1.0,
                 svf_surface: 0.0,
                 albedo: DEFAULT_ALBEDO,
                 earth_sun_distance_au: pos.earth_sun_distance_au,
-                elevation_metres,
-                linke_turbidity,
+                elevation_metres: q.elevation_metres,
+                linke_turbidity: q.linke_turbidity,
             }) {
-                diff_refl_wh_coeff += shaded_refl.poa_reflected_wm2 * dt_hours;
+                diff_refl_wh_coeff += shaded_refl.poa_reflected_wm2 * q.dt_hours;
             }
             if let Ok(unshaded) = global_tilted_irradiance(GlobalTiltedIrradianceInput {
                 altitude_rad: pos.altitude,
                 azimuth_rad: pos.azimuth,
                 attenuation: 1.0,
-                surface,
+                surface: q.surface,
                 svf_horizontal: 0.0,
                 svf_surface: 0.0,
                 albedo: DEFAULT_ALBEDO,
                 earth_sun_distance_au: pos.earth_sun_distance_au,
-                elevation_metres,
-                linke_turbidity,
+                elevation_metres: q.elevation_metres,
+                linke_turbidity: q.linke_turbidity,
             }) {
-                unshaded_direct_wh += unshaded.poa_direct_wm2 * dt_hours;
-                unshaded_beam_coupled_wh += unshaded.gti_wm2 * dt_hours;
+                unshaded_direct_wh += unshaded.poa_direct_wm2 * q.dt_hours;
+                unshaded_beam_coupled_wh += unshaded.gti_wm2 * q.dt_hours;
             }
         }
         k += 1;
@@ -390,8 +393,7 @@ mod tests {
     use opensun_data_model::SceneOrigin;
     use std::f64::consts::{FRAC_PI_4, PI};
     use std::future::Future;
-    use std::pin::Pin;
-    use std::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+    use std::task::{Context, Poll, Waker};
 
     struct ZeroClock;
     impl Clock for ZeroClock {
@@ -416,15 +418,10 @@ mod tests {
         }
     }
 
-    fn block_on_ready<F: Future>(mut fut: F) -> F::Output {
-        fn noop(_: *const ()) {}
-        fn clone(p: *const ()) -> RawWaker {
-            RawWaker::new(p, &VTABLE)
-        }
-        static VTABLE: RawWakerVTable = RawWakerVTable::new(clone, noop, noop, noop);
-        let waker = unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) };
-        let mut ctx = Context::from_waker(&waker);
-        let mut pinned = unsafe { Pin::new_unchecked(&mut fut) };
+    fn block_on_ready<F: Future>(fut: F) -> F::Output {
+        let waker = Waker::noop();
+        let mut ctx = Context::from_waker(waker);
+        let mut pinned = std::pin::pin!(fut);
         match pinned.as_mut().poll(&mut ctx) {
             Poll::Ready(v) => v,
             Poll::Pending => panic!("future unexpectedly pending"),
@@ -516,17 +513,17 @@ mod tests {
         let step_ms: f64 = 15.0 * 60_000.0;
         let half_ms = 0.5 * step_ms;
         let eps_ms = (half_ms * 1e-6).min(1.0);
-        let (iso_c, refl_c, _) = compute_day_gti_coeffs(
-            origin.lon,
-            origin.lat,
-            0.0,
-            day.start + half_ms,
-            (day.end - half_ms) + eps_ms,
+        let (iso_c, refl_c, _) = compute_day_gti_coeffs(DayGtiQuery {
+            lon: origin.lon,
+            lat: origin.lat,
+            elevation_metres: 0.0,
+            sample_start: day.start + half_ms,
+            sample_end: (day.end - half_ms) + eps_ms,
             step_ms,
-            0.25,
+            dt_hours: 0.25,
             surface,
-            3.0,
-        );
+            linke_turbidity: 3.0,
+        });
         let expected_ambient = iso_c * cpu_cell.svf_surface + refl_c * cpu_cell.svf_horizontal;
 
         let gpu_cell = &gpu_edge_res.grid.cells[edge_idx];

@@ -511,7 +511,7 @@ pub fn parse_overpass_json(raw: &Value, options: &OsmParseOptions) -> OpenSunRes
     })
 }
 
-/// Overpass JSON -> Phase 2 building candidates + vegetation obstacles + per-feature failures.
+/// Overpass JSON -> normalized building candidates + vegetation obstacles + per-feature failures.
 /// Leaves `height` absent when OSM states nothing.
 pub fn parse_overpass_candidates(
     raw: &Value,
