@@ -1,11 +1,11 @@
 # Pinned environment used to generate validation/pvlib/reference.json and
-# packages/solar/src/spa-tables.ts. Pin it: a different pvlib release can change both
+# crates/solar/src/spa_tables.rs. Pin it: a different pvlib release can change both
 # the reference values and the extracted SPA coefficient tables silently.
 #
 #   python3 -m venv venv
 #   ./venv/bin/pip install -r validation/pvlib/requirements.txt
 #   ./venv/bin/python validation/pvlib/generate_reference.py   # -> reference.json
-#   ./venv/bin/python validation/pvlib/dump_tables.py          # -> spa-tables.ts
+#   ./venv/bin/python validation/pvlib/dump_tables.py          # -> crates/solar/src/spa_tables.rs
 #
 # pvlib is BSD-3-Clause; see THIRD_PARTY_NOTICES.md and docs/SCIENTIFIC_VALIDATION.md.
 pvlib==0.15.2

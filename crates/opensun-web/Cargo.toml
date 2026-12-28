@@ -1,0 +1,24 @@
+[package]
+name = "opensun-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+opensun-analysis.workspace = true
+opensun-data-model.workspace = true
+opensun-geometry.workspace = true
+opensun-shadow-cpu.workspace = true
+opensun-solar.workspace = true
+opensun-terrain.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+js-sys.workspace = true
+serde-wasm-bindgen.workspace = true
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys.workspace = true

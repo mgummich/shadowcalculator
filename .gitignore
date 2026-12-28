@@ -1,5 +1,7 @@
 node_modules/
 dist/
+target/
+test-results/
 *.tsbuildinfo
 artifacts/
 .DS_Store

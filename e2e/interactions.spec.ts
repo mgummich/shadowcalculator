@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { enuToLonLat } from "@opensun/geometry";
+import { enuToLonLat } from "./wgs84";
 import { getShadowGeoJson, runScenario, VERIFY_SCENE_ORIGIN } from "./harness";
 
 const SOLAR_T = "2026-06-21T10:00:00Z";

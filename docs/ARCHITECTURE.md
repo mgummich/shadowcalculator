@@ -1,87 +1,78 @@
 # OpenSun Architecture
 
 ## One sentence
-Providers fetch external data, normalise it into one world model, the CPU engine
-answers solar questions about that model, and the renderer draws what the engine
-already decided.
+Providers fetch or import external geodata, normalise it into one Rust world model, the
+deterministic Rust CPU engine answers solar, shadow, and clear-sky irradiance questions about
+that model, and the WebAssembly browser UI renders what the engine already decided.
 
-## Layers
+## Workspace layers (`Cargo.toml`)
 
+```text
+crates/provider-osm          Overpass transport trait + OSM building/vegetation parse & validate
+crates/provider-overture     Overture buildings parse & validate + OSM cross-refs
+crates/provider-cityjson     CityJSON 1.1 / LoD2 parse & validate
+crates/terrain               DEM tile transport trait + decode, bilinear grid, horizon march, fallback
+        |
+        v  normalised BuildingCandidate (crates/data-model)
+crates/analysis/conflate.rs  deterministic union-find dedup + field-level selection + conflicts
+        |
+        v  normalised world model (crates/data-model)
+crates/geometry / solar      pure ENU tangent plane, ray/prism math, NREL SPA, Ineichen-Perez DNI
+        |
+        v
+crates/shadow-cpu            authoritative CPU engine: visibility, shadows, phenology, POA irradiance,
+                             oriented-surface self-shading, daily & annual exposure
+        |
+        v
+crates/analysis              load_scene, import_provider_json, analyze_point, analyze_annual
+        |
+        v
+crates/opensun-web           wasm32-unknown-unknown UI (web-sys + wasm-bindgen + MapLibre GL bridge)
 ```
-provider-osm            Overpass transport + parse + validate
-provider-overture       Overture buildings parse + validate
-provider-cityjson       CityJSON / LoD2 parse + validate
-terrain/source.ts       DEM tile transport + decode, multi-source with fallback
-        |
-        v  normalised BuildingCandidate (packages/data-model)
-analysis/conflate.ts    identity/dedup + field-level selection + conflicts
-        |
-        v  normalised world model (packages/data-model)
-geometry / terrain      pure spatial primitives, ENU frames, DEM sampling
-        |
-        v
-shadow-cpu              authoritative engine: visibility, shadows, exposure
-        |
-        v
-analysis                loadScene / analyzePoint seam, provenance rollup
-        |
-        v
-apps/web                MapLibre rendering, interaction, provenance UX
-```
 
-A provider's own schema never leaves its package. Every provider converges on
-`BuildingCandidate`, conflation turns many candidates into one `BuildingObstacle`
-per real building, and analysis and rendering only ever see world-model types.
-The selection and deduplication policy is documented in `docs/DATA_MODEL.md` and
-pinned by `validation/data-quality`.
+Supporting crates:
 
-Dependencies point downward only. No package may import React, DOM, or MapLibre —
-only `apps/web` may. This is the single most important invariant in the repo.
+- `crates/validation` — 629-case `pvlib` SPA verification, `REF-01..REF-12` hand-derived reference
+  scenes, `DQ-01..DQ-12` data-quality fixtures, `candidate_invariants`, and metamorphic property tests.
+- `crates/xtask` — mechanical verification gates (`check-architecture`, `check-licenses`),
+  WASM bundler (`build-web`), static HTTP server (`serve`), and `verify` runner.
 
-It is enforced structurally, not by review: `validation/tsconfig.json` compiles
-every package with `lib: ["ES2022"]` and no DOM lib, and it is part of
-`npm run typecheck`, so a package that reaches for a browser global
-(`createImageBitmap`, `OffscreenCanvas`, `document`, …) fails the build. That is
-how `decodeImageBitmap` was found living in `@opensun/terrain` and moved to
-`apps/web/src/image-decode.ts`.
+## Boundaries and invariants
 
-There is no `map-maplibre` package and no `shadow-gpu`. Neither earned its keep at
-Milestone 1: MapLibre code lives in `apps/web`, and there is no GPU path at all, so
-`backend` is always `"cpu"`. A package appears when it has content.
+Dependencies point strictly downward and are enforced mechanically by
+`cargo xtask check-architecture`:
 
-## Boundaries and why they exist
+| Crate | Allowed internal dependencies | Boundary it defends |
+| --- | --- | --- |
+| `opensun-data-model` | none | One authoritative world model and GeoJSON trust-boundary validator |
+| `opensun-solar` | none | NREL SPA solar position, orbital distance, Kasten-Young air mass, Ineichen-Perez clear-sky DNI & surface incidence |
+| `opensun-geometry` | none | WGS84 ECEF tangent-plane ENU frame, polygon-with-holes, ray-vs-prism, planar shadow projection |
+| `opensun-provider-osm` | `data-model` | Overpass query/transport boundary and OSM tag/height/multipolygon/vegetation parsing |
+| `opensun-provider-overture` | `data-model` | Overture GERS ids, `sources[]` cross-references, and FeatureCollection/row parsing |
+| `opensun-provider-cityjson` | `data-model` | CityJSON quantised vertex grid, CRS guard, LoD selection, and semantic surfaces |
+| `opensun-terrain` | `data-model`, `geometry` | Terrarium/Mapbox DEM decoding, bilinear sampling, curvature-corrected horizon march, DEM fallback |
+| `opensun-shadow-cpu` | `data-model`, `geometry`, `solar`, `terrain` | Authoritative deterministic reference engine (visibility, shadows, phenology, surface POA, daily & annual exposure) |
+| `opensun-analysis` | `data-model`, `geometry`, `provider-*`, `shadow-cpu`, `solar`, `terrain` | Scene loading, static file import & cross-provider conflation, provenance rollup, solar-day & annual orchestration |
+| `opensun-web` | `analysis`, `data-model`, `geometry`, `shadow-cpu`, `solar`, `terrain` | Browser DOM (`web-sys`), MapLibre GL JS interop, user interaction, and `window.__opensun` E2E diagnostics seam |
 
-| Package | Boundary it defends |
-| --- | --- |
-| `data-model` | One authoritative representation; all providers converge here |
-| `solar` | Sun position is a closed scientific problem with external ground truth |
-| `geometry` | Coordinate frames and intersection math, independent of what is being shadowed |
-| `terrain` | DEM math must affect analysis even when terrain is not rendered |
-| `provider-osm` | Transport (network, retries) is separated from parsing (pure, testable) |
-| `shadow-cpu` | Reference implementation; defines correct answers |
-| `provider-overture` | Overture's GERS ids, `sources[]` cross-references and schema stop here |
-| `provider-cityjson` | CityJSON's quantised vertex grid, LoD levels and semantic surfaces stop here |
-| `analysis` | Composes the providers and the engine; the only place orchestration, conflation, provenance rollup and the solar-day window live, so React does none of it |
+No core crate may depend on `wasm-bindgen`, `web-sys`, `js-sys`, `tokio`, `reqwest`, or `rand`,
+nor read `SystemTime::now` / `Instant::now` (only `opensun-analysis::clock` measures elapsed query
+timings, and those timings never affect scientific results). Catch-all module names (`utils.rs`,
+`helpers.rs`, `common.rs`, `misc.rs`) and `println!`/`eprintln!`/`dbg!` in shipped library code are
+rejected by `cargo xtask check-architecture`.
 
-## Coordinate frames
-- Geographic boundary: WGS84 lon/lat degrees + ellipsoidal/orthometric height (metres).
-- Internal geometry: local ENU metric frame anchored at a scene origin, metres.
-- Angles: radians internally. Degrees only in UI strings and external APIs.
-- Time: UTC epoch milliseconds internally. Local time only at the UI edge.
+## Coordinate frames & units
+- Geographic boundary: WGS84 lon/lat degrees + ground-relative height (metres).
+- Internal geometry: local ENU metric frame anchored at `Scene.origin`, metres.
+- Angles: radians internally. Degrees only at UI inputs/strings and external geographic APIs.
+- Irradiance / irradiation: `W/m²` instantaneous, `Wh/m²` and `kWh/m²` integrated.
+- Time: UTC epoch milliseconds (`f64`) internally.
 
 ## Determinism
-Given the same world model, timestamp and sampling interval, every query returns
-bit-identical results. No wall-clock reads, no `Math.random`, no iteration over
-unordered maps in result-affecting code. Floating point is fixed by fixing the
-operation order, not by rounding at the end.
+Ordered `BTreeMap`/`BTreeSet` and explicit sort keys are used throughout all result-affecting paths.
+Given the same world model, timestamp, surface orientation, and sampling interval, every query
+returns bit-identical results across platforms and input permutations.
 
 ## Failure model
-Discriminated results, not exceptions, for expected failure classes:
-`malformed-input`, `provider-unavailable`, `unsupported-capability`,
-`data-limitation`. Programming errors throw. Nothing is silently swallowed, and
-missing geometry is reported as missing, never synthesised.
-
-## What is deliberately absent
-No state-management library, no dependency injection container, no plugin system,
-no worker pool, no caching layer. Each may be added later when profiling or a
-concrete duplication problem justifies it, per `AGENTS.md`.
+Structured `Failure` enum (`MalformedInput`, `ProviderUnavailable`, `UnsupportedCapability`,
+`DataLimitation`), never silent swallowing or fabricated geometry.

@@ -1,0 +1,15 @@
+[package]
+name = "opensun-shadow-cpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+opensun-data-model.workspace = true
+opensun-geometry.workspace = true
+opensun-solar.workspace = true
+opensun-terrain.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

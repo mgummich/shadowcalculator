@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>OpenSun</title>
+    <link rel="stylesheet" href="vendor/maplibre-gl.css" />
+    <style>
+      body {
+        margin: 0;
+        overflow: hidden;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script src="vendor/maplibre-gl.js"></script>
+    <script type="module">
+      import init from "./opensun_web.js";
+      await init();
+    </script>
+  </body>
+</html>

@@ -9,24 +9,35 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   build:
     runs-on: ubuntu-latest
+    concurrency:
+      group: ci-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install wasm-bindgen-cli 0.2.131
+        run: |
+          mkdir -p "$HOME/.cargo/bin"
+          if curl -fsSL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.131/wasm-bindgen-0.2.131-x86_64-unknown-linux-musl.tar.gz -o /tmp/wb.tar.gz; then
+            tar -xzf /tmp/wb.tar.gz -C /tmp
+            install -m 755 /tmp/wasm-bindgen-0.2.131-x86_64-unknown-linux-musl/wasm-bindgen "$HOME/.cargo/bin/wasm-bindgen"
+          else
+            cargo install --locked wasm-bindgen-cli --version 0.2.131
+          fi
+          wasm-bindgen --version
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run verify
-      # The browser gate the milestone requires, in CI: a headless Chromium run of every
-      # scenario, which fails on any console error and asserts the map actually painted
-      # before each screenshot. Screenshots/diagnostics land in artifacts/ (gitignored).
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4
@@ -38,12 +49,15 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:
-          path: apps/web/dist
+          path: dist
 
   deploy:
     needs: build
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write

@@ -1,28 +1,27 @@
-# Scientific validation — `@opensun/solar`
+# Scientific validation — `opensun-solar` & `opensun-shadow-cpu`
 
-Status: **VERIFIED** (measured, reproducible, numbers below produced by the committed
-test run, not by estimate).
+Status: **VERIFIED** (measured, reproducible in Rust via `cargo test -p opensun-validation`).
 
 ## 1. Algorithm
 
-`packages/solar/src/index.ts` implements the **NREL Solar Position Algorithm (SPA)**:
+`crates/solar/src/lib.rs` implements the **NREL Solar Position Algorithm (SPA)**:
 
 > I. Reda and A. Andreas, *Solar Position Algorithm for Solar Radiation Applications*,
 > NREL/TP-560-34302, National Renewable Energy Laboratory, rev. January 2008.
 
 The code follows the published step list (§3.1 … §3.14) and was written from the paper,
 not ported from any implementation. The periodic-term tables in
-`packages/solar/src/spa-tables.ts` are the paper's published coefficient tables
+`crates/solar/src/spa_tables.rs` are the paper's published coefficient tables
 (Table A4.2 — truncated VSOP87 for L, B, R; Table A4.3 — the 1980 IAU nutation series).
 
 **These tables are NOT an independent transcription.** They were extracted mechanically
 from [pvlib-python](https://github.com/pvlib/pvlib-python) source (BSD-3-Clause,
 Copyright (c) pvlib-python contributors) by `validation/pvlib/dump_tables.py`, which
-emits `spa-tables.ts` verbatim from pvlib's arrays — re-running the script reproduces the
+emits `crates/solar/src/spa_tables.rs` verbatim from pvlib's arrays — re-running the script reproduces the
 file byte-for-byte. The values are published scientific constants rather than algorithm
 code, and pvlib's BSD-3-Clause terms are satisfied by attribution; the licence block lives
 in `THIRD_PARTY_NOTICES.md` and the provenance is repeated in the file header. Only the
-*tables* come from pvlib — every algorithm step in `index.ts` was written from the paper.
+*tables* come from pvlib — every algorithm step in `crates/solar/src/lib.rs` was written from the paper.
 
 **Stated accuracy of the algorithm** (from the NREL paper): ±0.0003° in solar zenith
 and azimuth angle for the years −2000 to 6000. That is the algorithm's claim; §4 is this
@@ -40,13 +39,14 @@ implementation's *measured* agreement with an independent implementation of it.
 
 | Quantity | Unit / convention |
 | --- | --- |
-| `latitude`, `longitude` | WGS84 **degrees** — the only degree-valued inputs, per AGENTS.md ("degrees only at UI/API edges"). Latitude is range-checked to [−90, 90]; **any finite longitude is accepted** and wrapped modulo 360°, because the hour angle is computed mod 360 and −181°, 179° and 539° are the same meridian. Non-finite inputs and out-of-range latitudes throw `RangeError`. |
-| `timestamp` | UTC epoch **milliseconds** |
+| `latitude`, `longitude` | WGS84 **degrees** — the only degree-valued inputs, per AGENTS.md ("degrees only at UI/API edges"). Latitude is range-checked to [−90, 90]; **any finite longitude is accepted** and wrapped modulo 360°, because the hour angle is computed mod 360 and −181°, 179° and 539° are the same meridian. `try_get_sun_position` returns `Err` (and `get_sun_position` panics) on non-finite inputs or out-of-range latitudes. |
+| `timestamp` | UTC epoch **milliseconds** (`f64`) |
 | `azimuth` | **radians**, 0 = geographic North, increasing **clockwise**, range [0, 2π) |
 | `altitude` | **radians** above the horizon, **geometric — no refraction** |
-| `apparentAltitude(altitude, …)` | separate exported function returning the refraction-corrected altitude in radians (defaults 1013.25 hPa, 12 °C). Geometric and apparent values are never mixed silently. |
-| `directionENU` | unit vector toward the sun, local East-North-Up |
-| `directionECEF` | the same vector rotated into earth-centred earth-fixed axes |
+| `earth_sun_distance_au` | Earth–Sun orbital radius vector `R` in **astronomical units (AU)** from SPA §3.2 |
+| `apparent_altitude(altitude, …)` | separate exported function returning the refraction-corrected altitude in radians (defaults 1013.25 hPa, 12 °C). Geometric and apparent values are never mixed silently. |
+| `direction_enu` | unit vector toward the sun, local East-North-Up |
+| `direction_ecef` | the same vector rotated into earth-centred earth-fixed axes |
 
 ## 2. Reference data — how it was produced
 
@@ -61,22 +61,22 @@ Reproduce exactly:
 python3 -m venv venv
 ./venv/bin/pip install -r validation/pvlib/requirements.txt   # pvlib 0.15.2, pandas 3.0.5, numpy 2.5.3
 ./venv/bin/python validation/pvlib/generate_reference.py      # writes validation/pvlib/reference.json
-./venv/bin/python validation/pvlib/dump_tables.py             # rewrites packages/solar/src/spa-tables.ts
+./venv/bin/python validation/pvlib/dump_tables.py             # rewrites crates/solar/src/spa_tables.rs
 ```
 
 `validation/pvlib/requirements.txt` pins the exact environment used. It matters: a
 different pvlib release would silently change *both* `reference.json` and the extracted
-coefficient tables in `spa-tables.ts`. Regenerating with the pinned versions reproduces
+coefficient tables in `crates/solar/src/spa_tables.rs`. Regenerating with the pinned versions reproduces
 both files byte-for-byte.
 
 What is enforced by the suite, and what is not. The suite has no Python environment, so:
 
 - **Enforced:** the coefficient tables' *values*, numerically, by
-  `reference.test.ts` (629 pvlib cases at 5e-4 deg) — a coefficient change that matters
-  moves a result and fails there. Also enforced by `pins.test.ts`: the pvlib/pandas
-  versions *recorded in* `reference.json` must equal the pins, `spa-tables.ts` must export
-  exactly the tables `dump_tables.py` writes, every row must be a finite tuple of the
-  generator's arity, and the dominant L0 term must be the published one.
+  `crates/validation/src/pvlib.rs` (629 pvlib cases at 5e-4 deg) — a coefficient change that matters
+  moves a result and fails there. Also enforced by `pvlib.rs`: the pvlib/pandas
+  versions *recorded in* `reference.json` must equal the pins in `requirements.txt`,
+  `crates/solar/src/spa_tables.rs` must define the exact tables `dump_tables.py` writes,
+  every row must be a finite tuple of the generator's arity, and the dominant `L0` term must be the published one.
 - **Not enforced:** byte-identity with a fresh `dump_tables.py` run, which needs the pinned
   Python environment. The numeric check above is what makes that gap tolerable: a byte
   change that cannot affect any of the 629 results cannot affect an answer either.
@@ -89,9 +89,9 @@ Committed artefacts:
   milliseconds, azimuth (deg, from north, clockwise), geometric elevation (deg) and
   apparent elevation (deg at 1013.25 hPa / 12 °C). The file header records the pvlib and
   pandas versions, ΔT convention, observer altitude and refraction parameters.
-- `validation/pvlib/dump_tables.py` — regenerates `spa-tables.ts`.
+- `validation/pvlib/dump_tables.py` — regenerates `crates/solar/src/spa_tables.rs`.
 - `validation/pvlib/requirements.txt` — pinned pvlib / pandas / numpy / scipy versions.
-- `validation/pvlib/reference.test.ts` — the assertions.
+- `crates/validation/src/pvlib.rs` — the Rust validation assertions.
 
 ### Case coverage (all required classes present, asserted by a test)
 
@@ -113,7 +113,7 @@ so polar day and polar night are covered without rise/set events.
 ## 3. Tolerances — declared before measuring
 
 These were fixed before any comparison was run and are constants at the top of
-`validation/pvlib/reference.test.ts`. **They must never be relaxed to make an
+`crates/validation/src/pvlib.rs`. **They must never be relaxed to make an
 implementation pass.** The task target is better than 0.01°; these are 20× tighter,
 because two correct implementations of the same algorithm must agree far more closely
 than the algorithm's own accuracy.
@@ -125,9 +125,9 @@ than the algorithm's own accuracy.
 | T3 | great-circle separation of the two sky directions, all cases | **0.0005°** |
 | T4 | apparent (refracted) elevation vs pvlib, max abs | **0.0005°** |
 | T5 | NREL published example (§5), azimuth and apparent zenith | **0.001°** |
-| T6 | `‖directionENU‖`, `‖directionECEF‖`, and ENU↔azimuth/altitude and ECEF↔ENU round-trips | **1×10⁻¹²** |
-| T7 | `deltaT()` vs the Espenak & Meeus expressions evaluated by hand (2000, 2003.8, 2024.04, 2050) | **0.01 s** |
-| T8 | `deltaT()` vs the observed IERS ΔT for 2024 (≈69.2 s) — bounds the extrapolation drift we tolerate | **5 s** (≈2×10⁻⁴° of sun position) |
+| T6 | `‖direction_enu‖`, `‖direction_ecef‖`, and ENU↔azimuth/altitude and ECEF↔ENU round-trips | **1×10⁻¹²** |
+| T7 | `delta_t()` vs the Espenak & Meeus expressions evaluated by hand (2000, 2003.8, 2024.04, 2050) | **0.01 s** |
+| T8 | `delta_t()` vs the observed IERS ΔT for 2024 (≈69.2 s) — bounds the extrapolation drift we tolerate | **5 s** (≈2×10⁻⁴° of sun position) |
 
 Azimuth near the zenith (T2's 85° guard): azimuth is mathematically ill-conditioned when
 the sun is overhead — an arbitrarily small position difference produces a large azimuth
@@ -136,8 +136,7 @@ fully covered by T1 and by the angular-separation bound T3, which has no such de
 
 ## 4. Measured results
 
-`npx tsc -b packages/solar --force && npx vitest run packages/solar validation` —
-**26 tests passed** (17 unit + 9 validation), 629 reference cases.
+`cargo test -p opensun-solar -p opensun-validation` — all SPA unit tests + 629 pvlib reference cases pass.
 
 | Case class | n | max \|Δ elevation\| | max \|Δ azimuth\| | max separation |
 | --- | --- | --- | --- | --- |
@@ -156,7 +155,7 @@ The ~10⁻⁶° separation floor is `acos` round-off in the separation metric it
 loses half the mantissa near zero), not a position difference — the component-wise
 elevation and azimuth errors are 10⁻¹²°.
 
-**What this does and does not prove.** It proves this TypeScript code reproduces the NREL
+**What this does and does not prove.** It proves this Rust `f64` code reproduces the NREL
 SPA to within double-precision round-off, i.e. it is a faithful implementation and
 inherits the algorithm's stated ±0.0003°. It does *not* independently re-derive the
 algorithm's absolute accuracy against astrometry — for that, see §5.
@@ -171,19 +170,19 @@ This implementation gives azimuth **194.34028°** (Δ 4×10⁻⁵°) and apparen
 **50.1116°** (Δ < 1×10⁻⁴°), despite two deliberate differences from the paper's setup
 (observer at 0 m instead of 1830.14 m, and ΔT = 64.5 s from the polynomial instead of the
 paper's fixed 67 s) — both are within the 0.001° tolerance T5. Asserted in
-`packages/solar/src/index.test.ts`.
+`crates/solar/src/lib.rs` unit tests.
 
 ## 6. Licensing / attribution
 
 - Original code: Apache-2.0 (this repository) — every SPA algorithm step in
-  `packages/solar/src/index.ts`.
+  `crates/solar/src/lib.rs` and clear-sky irradiance step in `crates/solar/src/irradiance.rs`.
 - The SPA itself is a published algorithm (NREL/TP-560-34302); the coefficient tables are
   published scientific constants.
 - **pvlib-python** is BSD-3-Clause, Copyright (c) pvlib-python contributors
   (https://github.com/pvlib/pvlib-python), used here for two distinct things:
   1. generating the reference data in `validation/pvlib/reference.json` (reference-data
      use, explicitly permitted by AGENTS.md); and
-  2. supplying the SPA coefficient tables shipped in `packages/solar/src/spa-tables.ts`,
+  2. supplying the SPA coefficient tables shipped in `crates/solar/src/spa_tables.rs`,
      which are copied out of pvlib source by `dump_tables.py`. This is data extraction
      from a BSD-3-Clause work and requires the licence notice to travel with it — the
      notice block lives in `THIRD_PARTY_NOTICES.md`.
@@ -195,8 +194,7 @@ paper's fixed 67 s) — both are within the 0.001° tolerance T5. Asserted in
 ## 7. How to re-verify
 
 ```sh
-npx tsc -b packages/solar
-npx vitest run packages/solar validation
+cargo test -p opensun-solar -p opensun-validation
 ```
 
 pvlib is **not** required to run the tests — the reference table is committed. pvlib is
@@ -204,10 +202,10 @@ only needed to regenerate it.
 
 ## 8. Scene-level reference fixtures
 
-Sections 1–7 cover sun position alone. The geometry, terrain and exposure layers are
-pinned separately by `validation/reference-scenes/`, which asserts hand-derived
-invariants rather than snapshots of engine output. A snapshot would pass forever and
-prove nothing; every expectation below is computable on paper.
+Sections 1–7 cover sun position alone. The geometry, terrain, clear-sky irradiance,
+phenology, and exposure layers are pinned separately by `crates/validation/src/ref_scenes.rs`
+(`REF-01..REF-08`) and `crates/validation/src/ref_phase3_4.rs` (`REF-09..REF-12`), which assert
+hand-derived physical invariants and literature equations rather than snapshots of engine output.
 
 | ID | Invariant | Asserted value |
 | --- | --- | --- |
@@ -220,6 +218,10 @@ prove nothing; every expectation below is computable on paper.
 | REF-06 | Polar day and polar night are exact, not approximate | 69.65° N: 2024-06-21 → 24.0 h, `belowHorizonSamples` 0; 2024-12-21 → 0.0 h, no intervals |
 | REF-07 | Southern-hemisphere azimuth convention is not mirrored | Equinox local noon within 15° of north; a building north of the point shades it, the same building south does not |
 | REF-08 | The shadow plane sits on the DEM datum, not on zero | 10 m cube on 519 m ground at 45° still casts exactly 10.0 m |
+| REF-09 | Oriented facades self-shade when `cos(θ_i) <= 1e-12` (`SELF_SHADE_COS_EPS`) and follow cosine projection | Vertical N/E/S/W walls (`tilt = π/2`) including exact 90° grazing self-shading, 60° south roof normal to 30° south sun (`cos = 1.0`), horizontal `tilt = 0` parity |
+| REF-10 | Clear-sky Ineichen-Perez (2002 + Erratum) pressure-corrected DNI & POA irradiance obey reference values and physical laws | 10 quantitative DNI & GHI reference vectors across `{0..6000} m` & `T_L` `{1.5, 3.0, 5.5}`, `DNI * sin(alt) <= GHI`, `0 W/m²` at/below horizon, canopy linear scaling, perihelion `< 1 AU <` aphelion, polar-day `analyze_point == 24.0 h` & `analyze_annual` agreement |
+| REF-11 | Deciduous phenology half-open window `[start, end)` & southern-hemisphere wrap | NH `[121, 305)` summer `0.05` shaded vs winter `0.55` bare-crown sunny + Konarska (2014) limitation; SH `[305, 121)` seasonal mirror; empty `[150, 150)` leaf-off |
+| REF-12 | Metamorphic & property invariants across geometry, engine, and conflation | Shadow-visibility duality across 24×4 sky grid, shadow length strict decrease with altitude, 43-permutation multi-provider conflation invariance, `import_provider_json` order-permutation invariance, `+48° N` vs `-48° S` annual solstice reversal |
 
 Tolerances: `TOL_M` 1e-6 m and `TOL_HOURS` 1e-9 h are floating-point round-trip only,
 not physics. `TOL_AZIMUTH_DEG` 15° in REF-07 covers the equation of time, since the
@@ -238,7 +240,7 @@ carrying one of these as full confidence.
 | Limitation | When | Consequence |
 | --- | --- | --- |
 | `no DEM supplied: the terrain horizon was not evaluated and all heights are taken relative to a single shared ground datum` | No DEM loaded | Terrain cannot occlude; heights are relative, not absolute |
-| `terrain horizon march truncated at N m of M m requested (...)` | The ray march leaves DEM coverage, at the instant queried OR at any sample across the day's exposure window | The horizon beyond N m is unknown, not "clear". Reported, never assumed empty. `pointExposure` accumulates this from every sample, not just `sunnyNow` — a truncation found only at 9am still shows on the day's total |
+| `terrain horizon march truncated at N m of M m requested (...)` | The ray march leaves DEM coverage, at the instant queried OR at any sample across the day's exposure window | The horizon beyond N m is unknown, not "clear". Reported, never assumed empty. `point_exposure` / `point_exposure_in_window` accumulates grid-sample truncations separately from the instantaneous `now` evaluation |
 | `shadows are projected onto one flat plane at H m` (+ `(ground elevation at the scene origin)` when `planeHeight` was not given explicitly) `; on sloped terrain the shadow lands at the wrong height away from the origin` | Any DEM-backed scene | Shadow position is exact only where ground equals the plane's elevation |
 | Sampling interval | Every exposure result | Each sun/shade edge carries up to ±(interval/2); the interval is always displayed |
 | `heightQuality` below `surveyed` | Most OSM buildings | Shadow length is only as good as the guessed height; the tier is always shown |
