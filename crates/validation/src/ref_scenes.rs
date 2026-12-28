@@ -803,6 +803,7 @@ fn ref08_flat_building_on_519m_dem_ground_exact_shadow_reach() {
             plane_height: None,
             terrain: Some(&terrain),
             at: None,
+            drape_on_terrain: false,
         },
     )
     .expect("REF-08 DEM shadow projection");

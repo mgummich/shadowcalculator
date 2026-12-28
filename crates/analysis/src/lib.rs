@@ -6,6 +6,7 @@ pub mod footprint_overlap;
 pub mod geo;
 pub mod point_analysis;
 pub mod scene_load;
+pub mod spatial_grid;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use clock::StdClock;
@@ -28,13 +29,23 @@ pub use scene_load::{
     SourceInfo, SourceKind, SourceStatus, import_provider_json, load_scene,
     zero_height_quality_counts,
 };
+pub use spatial_grid::{
+    EmulatorGpuExecutor, GpuGridExecutor, SpatialGridAnalysis, SpatialGridAnalysisRequest,
+    analyze_spatial_grid,
+};
 
-// Re-export shadow-cpu and transport trait types used by UI callers so UI need not couple providers directly.
+// Re-export shadow-cpu, shadow-gpu, and transport trait types used by UI callers so UI need not couple providers directly.
 pub use opensun_provider_osm::{OverpassFetchError, OverpassRawResponse, OverpassTransport};
 pub use opensun_shadow_cpu::{
     AnnualExposure, AnnualSamplingMode, CardinalDaySummary, CardinalDays, Exposure,
     ExposureRequest, Interval, MonthlyExposureSummary, Observer, ObstacleClass, Occlusion,
-    PointVisibility, SunAngles, TerrainInput, When,
+    PointVisibility, ProjectedShadowsOptions, SkyViewOptions, SkyViewResult, SpatialGridBBox,
+    SpatialGridCell, SpatialGridRequest, SpatialGridResult, SunAngles, TerrainInput, When,
+    projected_shadows_with_options, sky_view_factor, spatial_exposure_grid,
+};
+pub use opensun_shadow_gpu::{
+    ComputeBackend, GpuGridBuffers, GpuGridRawOutput, GpuParityReport, GpuParityTolerance,
+    SPATIAL_GRID_WGSL, WORKGROUP_SIZE, workgroup_count_1d,
 };
 
 #[cfg(test)]
@@ -203,5 +214,100 @@ mod tests {
         .unwrap();
         assert_eq!(ann.annual.months.len(), 12);
         assert!(ann.annual.annual_direct_sun_hours > 100.0);
+    }
+
+    #[test]
+    fn conflate_clears_3d_roof_faces_on_height_owner_mismatch() {
+        use opensun_data_model::{RoofResult, RoofShape};
+
+        let origin = SceneOrigin {
+            lon: 11.5756,
+            lat: 48.1372,
+        };
+        let fp = Footprint::Polygon(vec![vec![
+            vec![11.5756, 48.1372],
+            vec![11.5758, 48.1372],
+            vec![11.5758, 48.1374],
+            vec![11.5756, 48.1374],
+            vec![11.5756, 48.1372],
+        ]]);
+
+        // Candidate A owns the authoritative footprint + 3D roof faces, but lacks height;
+        // Candidate B supplies the height (`ExplicitTag` 14 m). Because `height_owner != winner`,
+        // `faces_3d` must be cleared so eaves curtains do not misalign with Candidate A's roof faces.
+        let src_a = DataSourceRef {
+            provider: "cityjson".to_string(),
+            source_id: Some("b-a".to_string()),
+            dataset: None,
+            version: None,
+        };
+        let cand_a = BuildingCandidate {
+            candidate_id: "cityjson:b-a".to_string(),
+            footprint: fp.clone(),
+            footprint_quality: data_quality(
+                DataQualityLevel::Authoritative,
+                src_a.clone(),
+                vec![],
+                vec![],
+            ),
+            base_height: 0.0,
+            height: None,
+            roof: Some(RoofResult {
+                shape: RoofShape::Gabled,
+                ridge_height: Some(12.0),
+                quality: data_quality(
+                    DataQualityLevel::Authoritative,
+                    src_a.clone(),
+                    vec![],
+                    vec![],
+                ),
+                faces_3d: vec![vec![vec![
+                    vec![11.5756, 48.1372, 8.0],
+                    vec![11.5758, 48.1372, 8.0],
+                    vec![11.5758, 48.1373, 12.0],
+                    vec![11.5756, 48.1372, 8.0],
+                ]]],
+            }),
+            source: src_a,
+            cross_refs: vec![CrossRef {
+                provider: "osm".to_string(),
+                source_id: "way/55".to_string(),
+            }],
+            is_part: false,
+        };
+
+        let src_b = DataSourceRef {
+            provider: "osm".to_string(),
+            source_id: Some("way/55".to_string()),
+            dataset: None,
+            version: None,
+        };
+        let cand_b = BuildingCandidate {
+            candidate_id: "osm:way/55".to_string(),
+            footprint: fp,
+            footprint_quality: data_quality(
+                DataQualityLevel::Explicit,
+                src_b.clone(),
+                vec![],
+                vec![],
+            ),
+            base_height: 0.0,
+            height: Some(HeightResult {
+                value: 14.0,
+                method: HeightMethod::ExplicitTag,
+                quality: data_quality(DataQualityLevel::Explicit, src_b.clone(), vec![], vec![]),
+            }),
+            roof: None,
+            source: src_b,
+            cross_refs: vec![],
+            is_part: false,
+        };
+
+        let res = conflate_buildings(origin, &[cand_a, cand_b], &ConflateOptions::default());
+        assert_eq!(res.buildings.len(), 1);
+        let merged = &res.buildings[0];
+        assert_eq!(merged.id, "cityjson:b-a");
+        assert_eq!(merged.roof_height, 14.0);
+        assert!(merged.roof.as_ref().unwrap().faces_3d.is_empty());
     }
 }

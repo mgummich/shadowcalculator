@@ -232,6 +232,9 @@ pub struct RoofResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ridge_height: Option<f64>,
     pub quality: DataQualityResult,
+    /// Optional surveyed 3D roof surface polygons (`[outer_ring, ...hole_rings]` of `[lon, lat, height_above_base_m]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faces_3d: Vec<Vec<Vec<crate::Position>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

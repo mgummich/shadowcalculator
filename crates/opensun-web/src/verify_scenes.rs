@@ -227,6 +227,7 @@ fn build_quality_scene() -> VerifyScene {
             vec![],
             vec![],
         ),
+        faces_3d: Vec::new(),
     });
     authoritative.merged_from = Some(vec![DataSourceRef::new(
         "cityjson",

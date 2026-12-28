@@ -276,6 +276,60 @@ pub fn ring_positions(
     Ok(positions)
 }
 
+/// Convert a CityJSON unclosed vertex-index ring into a closed, validated 3D
+/// `[lon, lat, (z - min_z).max(0.0)]` ring, checking 3D `(lon, lat, z)` distinctness so
+/// steeply pitched or vertical roof elements sharing `(lon, lat)` at different `z` succeed.
+pub fn ring_positions_3d(
+    indices: &[i64],
+    vertices: &[RealVertex],
+    min_z: f64,
+    at: &str,
+) -> OpenSunResult<Vec<Position>> {
+    if indices.len() < 3 {
+        return Err(Failure::malformed(format!(
+            "{at}: ring has {} vertices, need >= 3",
+            indices.len()
+        )));
+    }
+    let mut positions = Vec::with_capacity(indices.len() + 1);
+    let mut distinct = BTreeSet::new();
+    for &idx in indices {
+        if idx < 0 || (idx as usize) >= vertices.len() {
+            let upper = vertices.len().saturating_sub(1);
+            return Err(Failure::malformed(format!(
+                "{at}: vertex index {idx} out of range (0..{upper})"
+            )));
+        }
+        let [lon, lat, z] = vertices[idx as usize];
+        if !(-180.0..=180.0).contains(&lon) {
+            return Err(Failure::malformed(format!(
+                "{at}: vertex index {idx} has longitude {lon} out of range"
+            )));
+        }
+        if !(-90.0..=90.0).contains(&lat) {
+            return Err(Failure::malformed(format!(
+                "{at}: vertex index {idx} has latitude {lat} out of range"
+            )));
+        }
+        let z_rel = (z - min_z).max(0.0);
+        distinct.insert((
+            canonical_bits(lon),
+            canonical_bits(lat),
+            canonical_bits(z_rel),
+        ));
+        positions.push(vec![lon, lat, z_rel]);
+    }
+    if distinct.len() < 3 {
+        return Err(Failure::malformed(format!(
+            "{at}: ring needs >= 3 distinct 3D positions, got {}",
+            distinct.len()
+        )));
+    }
+    let first = positions[0].clone();
+    positions.push(first);
+    Ok(positions)
+}
+
 /// Planar shoelace area in degree-squared units for comparing candidate ground rings on one object.
 pub fn ring_area(ring: &[Position]) -> f64 {
     if ring.len() < 2 {

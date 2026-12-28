@@ -17,6 +17,12 @@ pub const DEFAULT_LINKE_TURBIDITY: f64 = 3.0;
 /// grazing angles at or below this threshold (e.g. `cos(π/2) ≈ 6.12e-17`) self-shade.
 pub const SELF_SHADE_COS_EPS: f64 = 1e-12;
 
+/// Standard urban/grass ground shortwave albedo (Liu & Jordan 1960).
+pub const DEFAULT_ALBEDO: f64 = 0.20;
+
+/// Standard NREL PVWatts v5 total system loss fraction (14%: inverter, wiring, soiling, mismatch).
+pub const DEFAULT_PV_SYSTEM_LOSS: f64 = 0.14;
+
 /// Outward orientation of a planar receiving surface (ground, facade, roof, PV).
 ///  - `tilt_rad`: angle from horizontal in radians (`0` = horizontal up, `π/2` = vertical wall, `[0, π]`).
 ///  - `azimuth_rad`: outward normal azimuth in radians (`0` = North, `π/2` = East, `π` = South, clockwise).
@@ -261,6 +267,176 @@ pub fn plane_of_array_direct_irradiance(
     })
 }
 
+/// Clear-sky Diffuse Horizontal Irradiance (DHI) in W/m² satisfying `GHI = DNI * sin(alt) + DHI`.
+pub fn clear_sky_dhi_ineichen(input: ClearSkyDniInput) -> Result<f64, String> {
+    let ghi = clear_sky_ghi_ineichen(input)?;
+    if input.altitude_rad <= 0.0 {
+        return Ok(0.0);
+    }
+    let dni = clear_sky_direct_normal_irradiance(input)?;
+    Ok((ghi - dni * input.altitude_rad.sin()).max(0.0))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlobalTiltedIrradianceInput {
+    pub altitude_rad: f64,
+    pub azimuth_rad: f64,
+    /// Direct-beam obstacle transmission `τ_beam` in `[0, 1]`.
+    pub attenuation: f64,
+    pub surface: Option<SurfaceOrientation>,
+    /// Horizontal hemispherical sky view factor in `[0, 1]`.
+    pub svf_horizontal: f64,
+    /// Cosine-weighted tilted-surface sky view factor in `[0, 1]` (`(1 + cos β)/2` unobstructed).
+    pub svf_surface: f64,
+    /// Ground shortwave albedo `ρ` in `[0, 1]`.
+    pub albedo: f64,
+    pub earth_sun_distance_au: f64,
+    pub elevation_metres: f64,
+    pub linke_turbidity: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalTiltedIrradiance {
+    pub dni_wm2: f64,
+    pub ghi_wm2: f64,
+    pub dhi_wm2: f64,
+    pub cos_incidence: f64,
+    pub poa_direct_wm2: f64,
+    pub poa_diffuse_circumsolar_wm2: f64,
+    pub poa_diffuse_isotropic_wm2: f64,
+    pub poa_diffuse_wm2: f64,
+    pub poa_reflected_wm2: f64,
+    pub gti_wm2: f64,
+}
+
+fn validate_unit_fraction(val: f64, name: &str) -> Result<(), String> {
+    if !val.is_finite() || !(0.0..=1.0).contains(&val) {
+        return Err(format!("{name} must be finite in [0, 1], got {val}"));
+    }
+    Ok(())
+}
+
+/// Hay & Davies (1980) anisotropic sky + obstacle-masked SVF + shaded-ground albedo
+/// Global Tilted Irradiance (`GTI = Direct POA + Circumsolar Diffuse + Isotropic Sky Diffuse + Ground Reflected`).
+pub fn global_tilted_irradiance(
+    input: GlobalTiltedIrradianceInput,
+) -> Result<GlobalTiltedIrradiance, String> {
+    validate_unit_fraction(input.attenuation, "attenuation")?;
+    validate_unit_fraction(input.svf_horizontal, "svf_horizontal")?;
+    validate_unit_fraction(input.svf_surface, "svf_surface")?;
+    validate_unit_fraction(input.albedo, "albedo")?;
+
+    let cos_incidence = surface_cos_incidence(input.altitude_rad, input.azimuth_rad, input.surface)?;
+    let cs_input = ClearSkyDniInput {
+        altitude_rad: input.altitude_rad,
+        earth_sun_distance_au: input.earth_sun_distance_au,
+        elevation_metres: input.elevation_metres,
+        linke_turbidity: input.linke_turbidity,
+    };
+    let (e0n, _) = validate_clear_sky_input(&cs_input)?;
+    if input.altitude_rad <= 0.0 {
+        return Ok(GlobalTiltedIrradiance {
+            dni_wm2: 0.0,
+            ghi_wm2: 0.0,
+            dhi_wm2: 0.0,
+            cos_incidence,
+            poa_direct_wm2: 0.0,
+            poa_diffuse_circumsolar_wm2: 0.0,
+            poa_diffuse_isotropic_wm2: 0.0,
+            poa_diffuse_wm2: 0.0,
+            poa_reflected_wm2: 0.0,
+            gti_wm2: 0.0,
+        });
+    }
+
+    let ghi_wm2 = clear_sky_ghi_ineichen(cs_input)?;
+    let dni_wm2 = clear_sky_direct_normal_irradiance(cs_input)?;
+    let sin_alt = input.altitude_rad.sin();
+    let dhi_wm2 = (ghi_wm2 - dni_wm2 * sin_alt).max(0.0);
+
+    let ai = (dni_wm2 / e0n).clamp(0.0, 1.0);
+    let cos_pos = if cos_incidence <= SELF_SHADE_COS_EPS {
+        0.0
+    } else {
+        cos_incidence
+    };
+    let poa_direct_wm2 = input.attenuation * dni_wm2 * cos_pos;
+
+    let tilt_rad = input.surface.map_or(0.0, |s| s.tilt_rad);
+    let rb = if tilt_rad == 0.0 {
+        1.0
+    } else {
+        let min_sin_alt = (5.0 * PI / 180.0).sin();
+        cos_pos / sin_alt.max(min_sin_alt)
+    };
+    let poa_diffuse_circumsolar_wm2 = input.attenuation * dhi_wm2 * ai * rb;
+    let poa_diffuse_isotropic_wm2 = dhi_wm2 * (1.0 - ai) * input.svf_surface;
+    let poa_diffuse_wm2 = poa_diffuse_circumsolar_wm2 + poa_diffuse_isotropic_wm2;
+
+    let ground_vf = ((1.0 - tilt_rad.cos()) * 0.5).max(0.0);
+    let ground_incident_wm2 =
+        input.attenuation * dni_wm2 * sin_alt + dhi_wm2 * input.svf_horizontal;
+    let poa_reflected_wm2 = input.albedo * ground_incident_wm2 * ground_vf;
+    let gti_wm2 = poa_direct_wm2 + poa_diffuse_wm2 + poa_reflected_wm2;
+
+    Ok(GlobalTiltedIrradiance {
+        dni_wm2,
+        ghi_wm2,
+        dhi_wm2,
+        cos_incidence,
+        poa_direct_wm2,
+        poa_diffuse_circumsolar_wm2,
+        poa_diffuse_isotropic_wm2,
+        poa_diffuse_wm2,
+        poa_reflected_wm2,
+        gti_wm2,
+    })
+}
+
+/// NREL PVWatts v5 linear array specification (`capacity_kwp > 0`, `system_loss_fraction` in `[0, 1)`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PvSpec {
+    pub capacity_kwp: f64,
+    pub system_loss_fraction: f64,
+}
+
+impl Default for PvSpec {
+    fn default() -> Self {
+        Self {
+            capacity_kwp: 1.0,
+            system_loss_fraction: DEFAULT_PV_SYSTEM_LOSS,
+        }
+    }
+}
+
+/// Convert integrated plane-of-array Global Tilted Irradiation (`Wh/m²`) into net AC PV yield (`kWh`)
+/// using NREL PVWatts v5 STC scaling (`1000 W/m²` nominal irradiance) and `system_loss_fraction`.
+pub fn pv_yield_kwh_from_irradiation_wh(
+    gti_wh_per_m2: f64,
+    spec: PvSpec,
+) -> Result<f64, String> {
+    if !gti_wh_per_m2.is_finite() || gti_wh_per_m2 < 0.0 {
+        return Err(format!(
+            "gti_wh_per_m2 must be finite and >= 0, got {gti_wh_per_m2}"
+        ));
+    }
+    if !spec.capacity_kwp.is_finite() || spec.capacity_kwp <= 0.0 {
+        return Err(format!(
+            "capacity_kwp must be finite and > 0, got {}",
+            spec.capacity_kwp
+        ));
+    }
+    if !spec.system_loss_fraction.is_finite() || !(0.0..1.0).contains(&spec.system_loss_fraction) {
+        return Err(format!(
+            "system_loss_fraction must be finite in [0, 1), got {}",
+            spec.system_loss_fraction
+        ));
+    }
+    Ok((gti_wh_per_m2 / 1000.0) * spec.capacity_kwp * (1.0 - spec.system_loss_fraction))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -347,5 +523,89 @@ mod tests {
             extraterrestrial_normal_irradiance(jan.earth_sun_distance_au).unwrap()
                 > extraterrestrial_normal_irradiance(jul.earth_sun_distance_au).unwrap()
         );
+    }
+
+    #[test]
+    fn hay_davies_gti_horizontal_closure_north_facade_diffuse_and_pvwatts_yield() {
+        // 1. Horizontal unobstructed closure: GTI(tilt=0, SVF=1, tau=1) == GHI exactly.
+        for alt_deg in [5.0, 20.0, 45.0, 75.0] {
+            let gti = global_tilted_irradiance(GlobalTiltedIrradianceInput {
+                altitude_rad: alt_deg * DEG,
+                azimuth_rad: PI,
+                attenuation: 1.0,
+                surface: None,
+                svf_horizontal: 1.0,
+                svf_surface: 1.0,
+                albedo: DEFAULT_ALBEDO,
+                earth_sun_distance_au: 1.0,
+                elevation_metres: 500.0,
+                linke_turbidity: 3.0,
+            })
+            .unwrap();
+            assert_eq!(gti.poa_reflected_wm2, 0.0);
+            assert!(
+                (gti.gti_wm2 - gti.ghi_wm2).abs() < 1e-11,
+                "GTI ({}) != GHI ({}) at {alt_deg}°",
+                gti.gti_wm2,
+                gti.ghi_wm2
+            );
+        }
+
+        // 2. Self-shaded vertical North facade at due-South 45° sun has 0 direct & 0 circumsolar,
+        //    but positive isotropic sky diffuse + ground-reflected irradiance that drops as SVF drops.
+        let north_wall = Some(SurfaceOrientation {
+            tilt_rad: PI / 2.0,
+            azimuth_rad: 0.0,
+        });
+        let open_north = global_tilted_irradiance(GlobalTiltedIrradianceInput {
+            altitude_rad: 45.0 * DEG,
+            azimuth_rad: PI,
+            attenuation: 0.0,
+            surface: north_wall,
+            svf_horizontal: 1.0,
+            svf_surface: 0.5,
+            albedo: 0.20,
+            earth_sun_distance_au: 1.0,
+            elevation_metres: 0.0,
+            linke_turbidity: 3.0,
+        })
+        .unwrap();
+        assert_eq!(open_north.poa_direct_wm2, 0.0);
+        assert_eq!(open_north.poa_diffuse_circumsolar_wm2, 0.0);
+        assert!(open_north.poa_diffuse_isotropic_wm2 > 15.0);
+        assert!(open_north.poa_reflected_wm2 > 5.0);
+        assert!(open_north.gti_wm2 > 20.0);
+
+        let canyon_north = global_tilted_irradiance(GlobalTiltedIrradianceInput {
+            svf_horizontal: 0.25,
+            svf_surface: 0.15,
+            ..GlobalTiltedIrradianceInput {
+                altitude_rad: 45.0 * DEG,
+                azimuth_rad: PI,
+                attenuation: 0.0,
+                surface: north_wall,
+                svf_horizontal: 1.0,
+                svf_surface: 0.5,
+                albedo: 0.20,
+                earth_sun_distance_au: 1.0,
+                elevation_metres: 0.0,
+                linke_turbidity: 3.0,
+            }
+        })
+        .unwrap();
+        assert!(canyon_north.gti_wm2 < open_north.gti_wm2);
+
+        // 3. PVWatts v5 yield: 1000 Wh/m² on 1 kWp at 14% loss == 0.86 kWh.
+        let y_specific = pv_yield_kwh_from_irradiation_wh(1000.0, PvSpec::default()).unwrap();
+        assert!((y_specific - 0.86).abs() < 1e-12);
+        let y_5kw = pv_yield_kwh_from_irradiation_wh(
+            1000.0,
+            PvSpec {
+                capacity_kwp: 5.0,
+                system_loss_fraction: 0.14,
+            },
+        )
+        .unwrap();
+        assert!((y_5kw - 4.30).abs() < 1e-12);
     }
 }

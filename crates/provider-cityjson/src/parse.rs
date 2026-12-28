@@ -1,10 +1,12 @@
 //! CityJSON 1.1 LoD building boundary parser -> `BuildingCandidate[]`.
-//! Deterministic over `CityObjects` keys, validates WGS84 CRS (`EPSG:4326` / `4979`),
+//! Deterministic over `CityObjects` keys, validates or reprojects CRS (`EPSG:4326` / `4979`,
+//! `OGC:CRS84`, `EPSG:25828..=25838`, `EPSG:32601..=32660`, `EPSG:32701..=32760`),
 //! applies quantisation `transform`, and preserves multi-dimensional provenance/assumptions.
 
+use crate::crs::{CrsSpec, parse_reference_system, utm_to_lon_lat};
 use crate::geometry::{
     RawSurface, RealVertex, SurfaceGeometryType, extract_surfaces, read_transform,
-    resolve_vertices, ring_area, ring_positions,
+    resolve_vertices, ring_area, ring_positions, ring_positions_3d,
 };
 use opensun_data_model::{
     BuildingCandidate, DataQualityIssue, DataQualityLevel, DataSourceRef, Failure, Footprint,
@@ -49,47 +51,21 @@ fn value_display(v: &Value) -> String {
     }
 }
 
+fn leading_lod(text: &str) -> Option<i64> {
+    text.trim().split('.').next()?.parse::<i64>().ok()
+}
+
 /// Leading integer of a CityJSON LoD value (`"2.2"` -> `Some(2)`, `"1.3"` -> `Some(1)`, `2` -> `Some(2)`).
 /// Non-numeric or absent LoD returns `None`, which sorts below every `Some(n)`.
 fn lod_level(lod: Option<&Value>) -> Option<i64> {
-    let text = match lod {
-        Some(Value::String(s)) => s.clone(),
+    match lod {
+        Some(Value::String(s)) => leading_lod(s),
         Some(Value::Number(num)) => {
             let f = num.as_f64().filter(|n| n.is_finite())?;
-            format!("{f}")
+            leading_lod(&format!("{f}"))
         }
-        _ => return None,
-    };
-    let leading = text.trim().split('.').next()?;
-    leading.parse::<i64>().ok()
-}
-
-fn validate_reference_system(reference_system: Option<&Value>) -> OpenSunResult<()> {
-    let Some(val) = reference_system.filter(|v| !v.is_null()) else {
-        return Ok(());
-    };
-    let Some(raw) = val.as_str() else {
-        return Err(Failure::malformed(
-            "metadata.referenceSystem must be a string URI/URN",
-        ));
-    };
-    let lower = raw.trim().to_ascii_lowercase();
-    if lower.is_empty() {
-        return Err(Failure::malformed("metadata.referenceSystem is blank"));
+        _ => None,
     }
-    let is_wgs84_epsg = lower.contains("epsg")
-        && (lower.ends_with("/4326")
-            || lower.ends_with(":4326")
-            || lower.ends_with("/4979")
-            || lower.ends_with(":4979"));
-    let is_ogc_crs84 = lower.contains("ogc") && (lower.ends_with("/crs84") || lower.ends_with(":crs84"));
-    if is_wgs84_epsg || is_ogc_crs84 {
-        return Ok(());
-    }
-    let code = raw.rsplit(['/', ':']).next().unwrap_or(raw);
-    Err(Failure::unsupported(format!(
-        "CityJSON referenceSystem EPSG:{code} ({raw}) is not supported; only geographic WGS84 (EPSG:4326/4979, OGC:CRS84) is. Reprojection is out of scope for provider-cityjson."
-    )))
 }
 
 struct CityObjectRaw<'a> {
@@ -296,6 +272,28 @@ fn derive_height(
     lod_assumption: &str,
     options: &CityJsonParseOptions,
 ) -> Option<HeightResult> {
+    let extent = top_z - min_z;
+    if lod_num.is_some_and(|n| n >= 2) && extent > 0.0 {
+        let assumptions = vec![
+            lod_assumption.to_string(),
+            format!(
+                "absolute elevation observed: minZ={min_z:.2} m (baseHeight recorded as 0, ground-relative)"
+            ),
+            "LoD >= 2 treated as a surveyed/cadastral 3D model: the document does not state how its geometry was obtained"
+                .to_string(),
+        ];
+        return Some(HeightResult {
+            value: extent,
+            method: HeightMethod::AuthoritativeLod,
+            quality: data_quality(
+                HeightMethod::AuthoritativeLod.level(),
+                source.clone(),
+                Vec::new(),
+                assumptions,
+            ),
+        });
+    }
+
     if let Some(measured) = attributes
         .and_then(|a| a.get("measuredHeight"))
         .and_then(Value::as_f64)
@@ -313,29 +311,22 @@ fn derive_height(
         });
     }
 
-    let extent = top_z - min_z;
     if extent > 0.0 {
-        let method = if lod_num.is_some_and(|n| n >= 2) {
-            HeightMethod::AuthoritativeLod
-        } else {
-            HeightMethod::GeometryDerived
-        };
-        let mut assumptions = vec![
+        let assumptions = vec![
             lod_assumption.to_string(),
             format!(
                 "absolute elevation observed: minZ={min_z:.2} m (baseHeight recorded as 0, ground-relative)"
             ),
         ];
-        if method == HeightMethod::AuthoritativeLod {
-            assumptions.push(
-                "LoD >= 2 treated as a surveyed/cadastral 3D model: the document does not state how its geometry was obtained"
-                    .to_string(),
-            );
-        }
         return Some(HeightResult {
             value: extent,
-            method,
-            quality: data_quality(method.level(), source.clone(), Vec::new(), assumptions),
+            method: HeightMethod::GeometryDerived,
+            quality: data_quality(
+                HeightMethod::GeometryDerived.level(),
+                source.clone(),
+                Vec::new(),
+                assumptions,
+            ),
         });
     }
 
@@ -360,6 +351,25 @@ fn derive_height(
     None
 }
 
+fn surface_to_polygon_rings_3d(
+    surface: &RawSurface,
+    vertices: &[RealVertex],
+    min_z: f64,
+    at: &str,
+) -> OpenSunResult<Vec<Vec<Position>>> {
+    let mut rings = Vec::with_capacity(surface.rings.len());
+    for (i, ring) in surface.rings.iter().enumerate() {
+        rings.push(ring_positions_3d(
+            ring,
+            vertices,
+            min_z,
+            &format!("{at}.ring[{i}]"),
+        )?);
+    }
+    Ok(rings)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn derive_roof(
     surfaces: &[RawSurface],
     vertices: &[RealVertex],
@@ -368,16 +378,19 @@ fn derive_roof(
     source: &DataSourceRef,
     height: Option<&HeightResult>,
     attributes: Option<&Map<String, Value>>,
-) -> Option<RoofResult> {
+    obj_id: &str,
+) -> OpenSunResult<Option<RoofResult>> {
     let roof_surfaces: Vec<RawSurface> = surfaces
         .iter()
         .filter(|s| s.semantic_type.as_deref() == Some("RoofSurface"))
         .cloned()
         .collect();
     if roof_surfaces.is_empty() {
-        return None;
+        return Ok(None);
     }
-    let range = z_range(&roof_surfaces, vertices)?;
+    let Some(range) = z_range(&roof_surfaces, vertices) else {
+        return Ok(None);
+    };
 
     let flat = range.max - range.min <= Z_TOLERANCE_M;
     let shape = if flat {
@@ -393,9 +406,25 @@ fn derive_roof(
         }
     };
 
+    let is_lod2_or_higher = lod_num.is_some_and(|n| n >= 2);
     let ridge_above_ground = range.max - min_z;
     let ridge_height = height.and_then(|h| (ridge_above_ground > h.value).then_some(ridge_above_ground));
-    let level = if lod_num.is_some_and(|n| n >= 2) {
+    let faces_3d = if is_lod2_or_higher && !flat && ridge_height.is_some() {
+        let mut faces = Vec::with_capacity(roof_surfaces.len());
+        for (i, surface) in roof_surfaces.iter().enumerate() {
+            faces.push(surface_to_polygon_rings_3d(
+                surface,
+                vertices,
+                min_z,
+                &format!("{obj_id}.roofSurface[{i}]"),
+            )?);
+        }
+        faces
+    } else {
+        Vec::new()
+    };
+
+    let level = if is_lod2_or_higher {
         DataQualityLevel::Authoritative
     } else {
         DataQualityLevel::Derived
@@ -405,12 +434,20 @@ fn derive_roof(
     } else {
         Vec::new()
     };
+    let mut assumptions = Vec::new();
+    if faces_3d.iter().any(|rings| rings.len() > 1) {
+        assumptions.push(
+            "3D RoofSurface contains interior hole ring(s): roof mesh triangulates outer boundary rings only (interior roof openings treated as opaque)"
+                .to_string(),
+        );
+    }
 
-    Some(RoofResult {
+    Ok(Some(RoofResult {
         shape,
         ridge_height,
-        quality: data_quality(level, source.clone(), issues, Vec::new()),
-    })
+        quality: data_quality(level, source.clone(), issues, assumptions),
+        faces_3d,
+    }))
 }
 
 fn resolve_parent_id(
@@ -437,6 +474,7 @@ fn process_object(
     obj: &CityObjectRaw<'_>,
     all: &BTreeMap<String, CityObjectRaw<'_>>,
     vertices: &[RealVertex],
+    crs: CrsSpec,
     dataset: Option<&str>,
     doc_version: &str,
     options: &CityJsonParseOptions,
@@ -533,7 +571,7 @@ fn process_object(
         &lod_assumption,
         options,
     );
-    let roof = derive_roof(
+    let roof = match derive_roof(
         &selected.surfaces,
         vertices,
         range.min,
@@ -541,7 +579,14 @@ fn process_object(
         &source,
         height.as_ref(),
         obj.attributes,
-    );
+        id,
+    ) {
+        Ok(roof) => roof,
+        Err(failure) => {
+            out.failures.push(failure);
+            return;
+        }
+    };
 
     let part_children: Vec<String> = obj
         .children
@@ -554,6 +599,9 @@ fn process_object(
         .collect();
 
     let mut fp_assumptions = vec![lod_assumption];
+    if let Some(crs_assumption) = crs.reprojection_assumption() {
+        fp_assumptions.push(crs_assumption);
+    }
     if !footprint.authoritative {
         fp_assumptions.push(format!(
             "ground surface chosen by the lowest-z / largest-area rule: the document states no GroundSurface semantics for {id}, so a split-level base may be mis-picked"
@@ -597,9 +645,9 @@ fn process_object(
 
 /// Parse a CityJSON 1.1 document into `BuildingCandidate`s + per-object failures.
 ///
-/// Returns `Err(Failure::MalformedInput)` when the document is not valid CityJSON structure,
-/// or `Err(Failure::UnsupportedCapability)` when `metadata.referenceSystem` declares a
-/// non-WGS84 CRS (anything other than `EPSG:4326` or `EPSG:4979`).
+/// Returns `Err(Failure::MalformedInput)` when the document is not valid CityJSON structure
+/// or contains out-of-range UTM vertices, or `Err(Failure::UnsupportedCapability)` when
+/// `metadata.referenceSystem` declares an unsupported CRS.
 pub fn parse_cityjson(
     input: &Value,
     options: &CityJsonParseOptions,
@@ -634,10 +682,18 @@ pub fn parse_cityjson(
         Some(Value::Object(m)) => Some(m),
         Some(_) => return Err(Failure::malformed("document `metadata` must be an object")),
     };
-    validate_reference_system(metadata.and_then(|m| m.get("referenceSystem")))?;
+    let crs = parse_reference_system(metadata.and_then(|m| m.get("referenceSystem")))?;
 
     let transform = read_transform(obj.get("transform"))?;
-    let vertices = resolve_vertices(raw_vertices, &transform)?;
+    let mut vertices = resolve_vertices(raw_vertices, &transform)?;
+    if crs != CrsSpec::GeographicWgs84 {
+        for (i, v) in vertices.iter_mut().enumerate() {
+            let (lon, lat) = utm_to_lon_lat(v[0], v[1], crs)
+                .map_err(|err| Failure::malformed(format!("vertices[{i}]: {}", err.detail())))?;
+            v[0] = lon;
+            v[1] = lat;
+        }
+    }
 
     let dataset = metadata
         .and_then(|m| m.get("datasetTitle").or_else(|| m.get("identifier")))
@@ -673,6 +729,7 @@ pub fn parse_cityjson(
             co,
             &all,
             &vertices,
+            crs,
             dataset,
             doc_version,
             options,
@@ -1000,8 +1057,21 @@ mod tests {
         assert_eq!(roof.ridge_height, Some(5.0));
         assert!(roof.ridge_height.unwrap() > h.value);
         assert_eq!(roof.quality.level, DataQualityLevel::Authoritative);
+        assert_eq!(roof.faces_3d.len(), 2);
+        let max_face_z = roof
+            .faces_3d
+            .iter()
+            .flat_map(|rings| rings.iter().flatten())
+            .map(|p| p[2])
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert_eq!(max_face_z, 5.0);
+        for rings in &roof.faces_3d {
+            assert_eq!(rings.len(), 1);
+            assert_eq!(rings[0].first(), rings[0].last());
+            assert!(rings[0].len() >= 4);
+        }
 
-        // Flat RoofSurface at eaves elevation -> RoofShape::Flat, no ridge_height, no UnknownRoof issue
+        // Flat RoofSurface at eaves elevation -> RoofShape::Flat, no ridge_height, no UnknownRoof issue, empty faces_3d
         let flat_roof_doc = json!({
             "type": "CityJSON",
             "version": "1.1",
@@ -1041,6 +1111,30 @@ mod tests {
         assert_eq!(flat_roof.shape, RoofShape::Flat);
         assert_eq!(flat_roof.ridge_height, None);
         assert!(flat_roof.quality.issues.is_empty());
+        assert!(flat_roof.faces_3d.is_empty());
+
+        // Real-world OGC CityGML/CityJSON LoD2 (3DBAG / AdV Bavaria) includes `attributes.measuredHeight`
+        // equal to ground-to-ridge height (5.0 m): LoD >= 2 geometry must still win as AuthoritativeLod
+        // eaves height (3.0 m) and preserve 3D pitched roof faces + ridge height (5.0 m).
+        let mut pitched_with_measured = pitched_roof_doc();
+        pitched_with_measured["CityObjects"]["pitched-1"]["attributes"]["measuredHeight"] =
+            json!(5.0);
+        let r_meas =
+            parse_cityjson(&pitched_with_measured, &CityJsonParseOptions::default()).unwrap();
+        let c_meas = &r_meas.candidates[0];
+        let h_meas = c_meas.height.as_ref().unwrap();
+        assert_eq!(h_meas.method, HeightMethod::AuthoritativeLod);
+        assert_eq!(h_meas.quality.level, DataQualityLevel::Authoritative);
+        assert_eq!(h_meas.value, 3.0);
+        let roof_meas = c_meas.roof.as_ref().unwrap();
+        assert_eq!(roof_meas.ridge_height, Some(5.0));
+        assert_eq!(roof_meas.faces_3d.len(), 2);
+
+        // LoD < 2 ("1.3") does NOT populate surveyed `faces_3d`.
+        let mut pitched_lod1 = pitched_roof_doc();
+        pitched_lod1["CityObjects"]["pitched-1"]["geometry"][0]["lod"] = json!("1.3");
+        let r_lod1 = parse_cityjson(&pitched_lod1, &CityJsonParseOptions::default()).unwrap();
+        assert!(r_lod1.candidates[0].roof.as_ref().unwrap().faces_3d.is_empty());
     }
 
     #[test]
@@ -1402,6 +1496,170 @@ mod tests {
         ] {
             let err = parse_cityjson(&bad, &CityJsonParseOptions::default()).unwrap_err();
             assert_eq!(err.kind_str(), "malformed-input");
+        }
+    }
+
+    #[test]
+    fn epsg_25832_munich_lod2_reprojection_provenance_and_utm_bounds() {
+        use crate::crs::lon_lat_to_utm;
+
+        let munich_crs = CrsSpec::Etrs89Utm {
+            epsg: 25832,
+            zone: 32,
+        };
+        let (e0, n0) = lon_lat_to_utm(11.5756, 48.1372, munich_crs).unwrap();
+
+        // 10 m x 12 m Munich LoD2 gabled building at 515 m AMSL, eaves 10 m (525 m), ridge 15 m (530 m),
+        // including a vertical gable-end RoofSurface triangle sharing (e, n) across eaves/ridge z.
+        let munich_doc = json!({
+            "type": "CityJSON",
+            "version": "1.1",
+            "metadata": {
+                "referenceSystem": "https://www.opengis.net/def/crs/EPSG/0/25832"
+            },
+            "transform": {
+                "scale": [0.001, 0.001, 0.001],
+                "translate": [e0, n0, 515.0]
+            },
+            "vertices": [
+                [0, 0, 0],
+                [10000, 0, 0],
+                [10000, 12000, 0],
+                [0, 12000, 0],
+                [0, 0, 10000],
+                [10000, 0, 10000],
+                [10000, 12000, 10000],
+                [0, 12000, 10000],
+                [10000, 6000, 15000],
+                [0, 6000, 15000],
+                [0, 6000, 10000]
+            ],
+            "CityObjects": {
+                "DEBY_LOD2_Marienplatz": {
+                    "type": "Building",
+                    "attributes": { "roofType": "gabled" },
+                    "geometry": [{
+                        "type": "Solid",
+                        "lod": "2.2",
+                        "boundaries": [[
+                            [[0, 1, 2, 3]],
+                            [[0, 1, 5, 4]],
+                            [[1, 2, 6, 5]],
+                            [[2, 3, 7, 6]],
+                            [[3, 0, 4, 7]],
+                            [[4, 5, 8, 9]],
+                            [[6, 7, 9, 8]],
+                            [[4, 10, 9]]
+                        ]],
+                        "semantics": {
+                            "surfaces": [
+                                { "type": "GroundSurface" },
+                                { "type": "WallSurface" },
+                                { "type": "RoofSurface" }
+                            ],
+                            "values": [[0, 1, 1, 1, 1, 2, 2, 2]]
+                        }
+                    }]
+                }
+            }
+        });
+
+        let parsed = parse_cityjson(&munich_doc, &CityJsonParseOptions::default()).unwrap();
+        assert!(parsed.failures.is_empty());
+        assert_eq!(parsed.candidates.len(), 1);
+        let cand = &parsed.candidates[0];
+
+        let Footprint::Polygon(rings) = &cand.footprint else {
+            panic!("expected Polygon footprint");
+        };
+        assert!((rings[0][0][0] - 11.5756).abs() < 1e-8);
+        assert!((rings[0][0][1] - 48.1372).abs() < 1e-8);
+        assert_eq!(rings[0].first(), rings[0].last());
+
+        let expected_assumption = "reprojected from EPSG:25832 (ETRS89 / UTM zone 32N) to WGS84 via 6th-order Krüger Transverse Mercator; ETRS89 treated as coincident with WGS84 ensemble (< 1 m tectonic offset)";
+        assert!(
+            cand.footprint_quality
+                .assumptions
+                .iter()
+                .any(|a| a == expected_assumption),
+            "assumptions {:?} missing exact EPSG:25832 provenance",
+            cand.footprint_quality.assumptions
+        );
+
+        assert_eq!(cand.height.as_ref().unwrap().value, 10.0);
+        let roof = cand.roof.as_ref().unwrap();
+        assert_eq!(roof.shape, RoofShape::Gabled);
+        assert_eq!(roof.ridge_height, Some(15.0));
+        assert_eq!(roof.faces_3d.len(), 3);
+        let max_z = roof
+            .faces_3d
+            .iter()
+            .flat_map(|r| r.iter().flatten())
+            .map(|p| p[2])
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!((max_z - 15.0).abs() < 1e-9);
+
+        // Southern Hemisphere WGS84 UTM (EPSG:32756 Sydney) records 56S provenance string
+        let sydney_crs = CrsSpec::Wgs84Utm {
+            epsg: 32756,
+            zone: 56,
+            north: false,
+        };
+        let (se, sn) = lon_lat_to_utm(151.2093, -33.8688, sydney_crs).unwrap();
+        let sydney_doc = json!({
+            "type": "CityJSON",
+            "version": "1.1",
+            "metadata": { "referenceSystem": "EPSG:32756" },
+            "transform": { "scale": [1.0, 1.0, 1.0], "translate": [se, sn, 0.0] },
+            "vertices": [[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0], [0, 0, 8], [10, 0, 8], [10, 10, 8], [0, 10, 8]],
+            "CityObjects": {
+                "syd-1": {
+                    "type": "Building",
+                    "geometry": [{ "type": "Solid", "lod": "1.2", "boundaries": [[[[0, 1, 2, 3]], [[4, 5, 6, 7]]]] }]
+                }
+            }
+        });
+        let r_syd = parse_cityjson(&sydney_doc, &CityJsonParseOptions::default()).unwrap();
+        assert!(
+            r_syd.candidates[0]
+                .footprint_quality
+                .assumptions
+                .iter()
+                .any(|a| a == "reprojected from EPSG:32756 (WGS 84 / UTM zone 56S) to geographic WGS84 via 6th-order Krüger Transverse Mercator")
+        );
+
+        // Out-of-range UTM vertex [0, 0, 0] rejected as malformed-input
+        let bad_utm_doc = json!({
+            "type": "CityJSON",
+            "version": "1.1",
+            "metadata": { "referenceSystem": "EPSG:25832" },
+            "vertices": [[0, 0, 0], [10, 0, 0], [10, 10, 0], [0, 10, 0]],
+            "CityObjects": {
+                "b-1": {
+                    "type": "Building",
+                    "attributes": { "measuredHeight": 5 },
+                    "geometry": [{ "type": "MultiSurface", "lod": "1", "boundaries": [[[0, 1, 2, 3]]] }]
+                }
+            }
+        });
+        let bad_utm_err = parse_cityjson(&bad_utm_doc, &CityJsonParseOptions::default()).unwrap_err();
+        assert_eq!(bad_utm_err.kind_str(), "malformed-input");
+
+        // EPSG:7415 and EPSG:27700 rejected as unsupported-capability
+        for (crs_uri, expected_code) in [
+            ("EPSG:7415", "EPSG:7415"),
+            ("https://www.opengis.net/def/crs/EPSG/0/7415", "EPSG:7415"),
+            ("EPSG:27700", "EPSG:27700"),
+            ("https://www.opengis.net/def/crs/EPSG/0/27700", "EPSG:27700"),
+        ] {
+            let mut doc = box_doc();
+            doc.as_object_mut().unwrap().insert(
+                "metadata".to_string(),
+                json!({ "referenceSystem": crs_uri }),
+            );
+            let err = parse_cityjson(&doc, &CityJsonParseOptions::default()).unwrap_err();
+            assert_eq!(err.kind_str(), "unsupported-capability");
+            assert!(err.detail().contains(expected_code));
         }
     }
 }

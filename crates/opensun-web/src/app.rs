@@ -2,11 +2,12 @@
 
 use crate::attribution::build_attribution;
 use crate::bridge::{
-    BrowserDemTransport, BrowserOverpassTransport, PerformanceClock, canDecodeImages, createMap,
-    flyToCenter, getCamera, getCapturedErrors, getCapturedRejections, getShadowSourceData,
-    js_bool, js_f64, js_f64_vec, js_string, js_string_array, queryRenderedFeatureCount,
-    readFileAsText, registerDiagnosticsCallbacks, sampleFrames, setQualityOverlayVisibility,
-    setSourceData, waitForPaint,
+    BrowserDemTransport, BrowserGpuExecutor, BrowserOverpassTransport, PerformanceClock,
+    canDecodeImages, createMap, flyToCenter, getCamera, getCapturedErrors, getCapturedRejections,
+    getGridSourceData, getShadowSourceData, js_bool, js_f64, js_f64_vec, js_string,
+    js_string_array, queryRenderedFeatureCount, readFileAsText, registerDiagnosticsCallbacks,
+    sampleFrames, setGridOverlayVisibility, setQualityOverlayVisibility, setSourceData,
+    waitForPaint,
 };
 use crate::diagnostics::{
     CameraDiag, Diagnostics, MapDiag, QualityDiag, SunPositionDiag, build_frame_sample,
@@ -17,7 +18,7 @@ use crate::map_geojson::{
     QualityClass, ShadowSkippedCount, buildings_quality_to_geojson, buildings_to_geojson,
     empty_feature_collection, height_quality_color, height_quality_color_match_expr,
     height_quality_label, quality_class_color_match_expr, shadows_to_geojson,
-    vegetation_to_geojson,
+    spatial_grid_to_geojson, vegetation_to_geojson,
 };
 use crate::params::{
     AppState, Center, SurfacePreset, build_permalink_href, fmt_bound, fmt_clean_f64, fmt_date,
@@ -26,12 +27,14 @@ use crate::params::{
 };
 use crate::verify_scenes::verify_scene;
 use opensun_analysis::{
-    AnnualAnalysis, AnnualAnalysisRequest, AnnualSamplingMode, LoadedScene, PointAnalysis,
-    PointAnalysisRequest, SceneLoadOptions, SourceKind, analyze_annual, analyze_point,
-    bbox_around, import_provider_json, load_scene, solar_day_window,
+    AnnualAnalysis, AnnualAnalysisRequest, AnnualSamplingMode, ComputeBackend, LoadedScene,
+    PointAnalysis, PointAnalysisRequest, ProjectedShadowsOptions, SceneLoadOptions, SourceKind,
+    SpatialGridAnalysis, SpatialGridAnalysisRequest, analyze_annual, analyze_point,
+    analyze_spatial_grid, bbox_around, import_provider_json, load_scene,
+    projected_shadows_with_options, solar_day_window,
 };
 use opensun_data_model::{Failure, HeightMethod, HeightQuality, SceneOrigin};
-use opensun_shadow_cpu::{When, projected_shadows};
+use opensun_shadow_cpu::When;
 use opensun_solar::{SurfaceOrientation, utc_year_month};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -44,6 +47,9 @@ const BUILDINGS_SOURCE_ID: &str = "opensun-buildings";
 const VEGETATION_SOURCE_ID: &str = "opensun-vegetation";
 const SHADOWS_SOURCE_ID: &str = "opensun-shadows";
 const QUALITY_SOURCE_ID: &str = "opensun-quality";
+const GRID_SOURCE_ID: &str = "opensun-grid";
+const SPATIAL_GRID_DIM: usize = 10;
+const SPATIAL_GRID_RADIUS_M: f64 = 60.0;
 const PLAYBACK_TICK_MS: i32 = 250;
 const PLAYBACK_STEP_MINUTES: f64 = 15.0;
 const MONTH_NAMES: [&str; 12] = [
@@ -56,6 +62,16 @@ struct AnnualCacheKey {
     year: i32,
     lon_bits: u64,
     lat_bits: u64,
+    surface: Option<SurfaceOrientation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SpatialGridCacheKey {
+    scene_version: u64,
+    day_start_bits: u64,
+    day_end_bits: u64,
+    center_lon_bits: u64,
+    center_lat_bits: u64,
     surface: Option<SurfaceOrientation>,
 }
 
@@ -99,6 +115,16 @@ struct AppModel {
     selected_building_id: Option<String>,
     quality_overlay_on: bool,
 
+    spatial_grid_open: bool,
+    spatial_grid_loading: bool,
+    grid_request_generation: u64,
+    spatial_grid_key: Option<SpatialGridCacheKey>,
+    spatial_grid: Option<SpatialGridAnalysis>,
+    spatial_grid_error: Option<String>,
+    spatial_grid_geojson_str: String,
+    spatial_grid_version: u64,
+    pushed_grid_version: Option<u64>,
+
     playback_interval_id: Option<i32>,
     playback_tick_closure: Option<Closure<dyn FnMut()>>,
 }
@@ -124,6 +150,8 @@ struct DomUi {
     scene_details_container: web_sys::Element,
     quality_overlay_checkbox: web_sys::HtmlInputElement,
     quality_legend_ul: web_sys::Element,
+    toggle_grid_button: web_sys::HtmlButtonElement,
+    spatial_grid_container: web_sys::Element,
     building_buttons_wrapper: web_sys::Element,
     building_buttons_row: web_sys::Element,
     quality_inspector_container: web_sys::Element,
@@ -200,12 +228,15 @@ impl AppModel {
             return;
         };
 
-        match projected_shadows(
+        match projected_shadows_with_options(
             &loaded.scene,
             When::Timestamp(self.timestamp_ms),
-            None,
-            loaded.terrain.as_ref(),
-            None,
+            ProjectedShadowsOptions {
+                plane_height: None,
+                terrain: loaded.terrain.as_ref(),
+                at: None,
+                drape_on_terrain: loaded.terrain.is_some(),
+            },
         ) {
             Ok(scene_shadows) => {
                 self.shadow_failure = None;
@@ -226,9 +257,11 @@ impl AppModel {
                 self.shadow_limitations.clear();
             }
         }
+        self.invalidate_spatial_grid_if_stale();
     }
 
     fn recompute_analysis(&mut self) {
+        self.invalidate_spatial_grid_if_stale();
         let (Some(loaded), Some(obs)) = (&self.loaded_scene, self.observation_point) else {
             self.analysis = None;
             self.analysis_error = None;
@@ -306,6 +339,42 @@ impl AppModel {
         }
     }
 
+    fn current_spatial_grid_key(&self) -> Option<SpatialGridCacheKey> {
+        let loaded = self.loaded_scene.as_ref()?;
+        let center = self.observation_point.unwrap_or(loaded.scene.origin);
+        let bbox = bbox_around(center.lon, center.lat, SPATIAL_GRID_RADIUS_M);
+        let center_lon = 0.5 * (bbox.west + bbox.east);
+        let day = solar_day_window(center_lon, self.timestamp_ms);
+        Some(SpatialGridCacheKey {
+            scene_version: self.scene_version,
+            day_start_bits: day.start.to_bits(),
+            day_end_bits: day.end.to_bits(),
+            center_lon_bits: center.lon.to_bits(),
+            center_lat_bits: center.lat.to_bits(),
+            surface: self.current_surface(),
+        })
+    }
+
+    fn clear_spatial_grid(&mut self) {
+        self.grid_request_generation = self.grid_request_generation.wrapping_add(1);
+        self.spatial_grid_key = None;
+        self.spatial_grid_open = false;
+        self.spatial_grid_loading = false;
+        self.spatial_grid = None;
+        self.spatial_grid_error = None;
+        self.spatial_grid_geojson_str = empty_feature_collection().to_string();
+        self.spatial_grid_version = self.spatial_grid_version.wrapping_add(1);
+    }
+
+    fn invalidate_spatial_grid_if_stale(&mut self) {
+        if !self.spatial_grid_open && self.spatial_grid.is_none() && !self.spatial_grid_loading {
+            return;
+        }
+        if self.current_spatial_grid_key() != self.spatial_grid_key {
+            self.clear_spatial_grid();
+        }
+    }
+
     fn set_loaded_scene(&mut self, next: LoadedScene) {
         if let Some(sel) = &self.selected_building_id
             && !next.scene.buildings.iter().any(|b| &b.id == sel)
@@ -314,6 +383,7 @@ impl AppModel {
         }
         self.scene_version = self.scene_version.wrapping_add(1);
         self.loaded_scene = Some(next);
+        self.clear_spatial_grid();
         self.recompute_shadows();
         self.recompute_analysis();
     }
@@ -321,10 +391,17 @@ impl AppModel {
 
 fn sync_map_and_dom(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
     // Sync MapLibre sources only when needed, then drop mutable borrow before DOM updates.
-    let (map_handle, push_scene_payloads, push_shadows_str, overlay_on) = {
+    let (map_handle, push_scene_payloads, push_shadows_str, push_grid_str, overlay_on, grid_vis) = {
         let mut m = model_rc.borrow_mut();
         if !m.map_loaded || m.map_handle.is_null() || m.map_handle.is_undefined() {
-            (JsValue::NULL, None, None, m.quality_overlay_on)
+            (
+                JsValue::NULL,
+                None,
+                None,
+                None,
+                m.quality_overlay_on,
+                m.spatial_grid_open && m.spatial_grid.is_some(),
+            )
         } else {
             let scene_payloads = if m.pushed_scene_version != Some(m.scene_version) {
                 m.pushed_scene_version = Some(m.scene_version);
@@ -350,11 +427,20 @@ fn sync_map_and_dom(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
                 None
             };
 
+            let grid_payload = if m.pushed_grid_version != Some(m.spatial_grid_version) {
+                m.pushed_grid_version = Some(m.spatial_grid_version);
+                Some(m.spatial_grid_geojson_str.clone())
+            } else {
+                None
+            };
+
             (
                 m.map_handle.clone(),
                 scene_payloads,
                 shadow_payload,
+                grid_payload,
                 m.quality_overlay_on,
+                m.spatial_grid_open && m.spatial_grid.is_some(),
             )
         }
     };
@@ -368,7 +454,11 @@ fn sync_map_and_dom(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
         if let Some(s_str) = push_shadows_str {
             setSourceData(&map_handle, SHADOWS_SOURCE_ID, &s_str);
         }
+        if let Some(g_str) = push_grid_str {
+            setSourceData(&map_handle, GRID_SOURCE_ID, &g_str);
+        }
         setQualityOverlayVisibility(&map_handle, overlay_on);
+        setGridOverlayVisibility(&map_handle, grid_vis);
     }
 
     let m = model_rc.borrow();
@@ -551,6 +641,32 @@ fn render_dom(m: &AppModel, ui: &DomUi) {
             &ui.quality_legend_ul,
             if m.quality_overlay_on { "block" } else { "none" },
         );
+
+        ui.toggle_grid_button.set_disabled(m.spatial_grid_loading);
+        let grid_btn_label = if m.spatial_grid_loading {
+            "Computing spatial heatmap\u{2026}"
+        } else if m.spatial_grid_open {
+            "Hide spatial solar heatmap"
+        } else {
+            "Compute spatial solar heatmap (10\u{00d7}10)"
+        };
+        ui.toggle_grid_button.set_text_content(Some(grid_btn_label));
+
+        ui.spatial_grid_container.set_text_content(Some(""));
+        if m.spatial_grid_open {
+            set_display(&ui.spatial_grid_container, "block");
+            if let Some(err) = &m.spatial_grid_error {
+                let alert = el(doc, "div");
+                let _ = alert.set_attribute("role", "alert");
+                let _ = alert.set_attribute("style", "color: #a00; margin-top: 4px;");
+                alert.set_text_content(Some(&format!("Spatial grid failed: {err}")));
+                let _ = ui.spatial_grid_container.append_child(&alert);
+            } else if let Some(sg) = &m.spatial_grid {
+                render_spatial_grid_panel(doc, sg, &ui.spatial_grid_container);
+            }
+        } else {
+            set_display(&ui.spatial_grid_container, "none");
+        }
 
         ui.building_buttons_row.set_text_content(Some(""));
         if ls.scene.buildings.is_empty() {
@@ -857,7 +973,19 @@ fn render_building_inspector(
         .as_ref()
         .map(|q| level_text(q.footprint.level))
         .unwrap_or("unknown");
-    fp_div.set_text_content(Some(&format!("Footprint quality: {fp_level}")));
+    append_span(doc, &fp_div, &format!("Footprint quality: {fp_level}"));
+    if let Some(q) = &b.quality
+        && !q.footprint.assumptions.is_empty()
+    {
+        let ul = el(doc, "ul");
+        let _ = ul.set_attribute("style", "margin: 2px 0 0; padding-left: 18px;");
+        for a in &q.footprint.assumptions {
+            let li = el(doc, "li");
+            li.set_text_content(Some(a));
+            let _ = ul.append_child(&li);
+        }
+        let _ = fp_div.append_child(&ul);
+    }
     let _ = box_div.append_child(&fp_div);
 
     let height = b.roof_height - b.base_height;
@@ -906,15 +1034,28 @@ fn render_building_inspector(
         if let Some(rh) = roof.ridge_height
             && rh > b.roof_height
         {
-            let lim_div = el(doc, "div");
-            let _ = lim_div.set_attribute("data-testid", "roof-flat-prism-limitation");
-            let _ = lim_div.set_attribute("style", "margin-top: 2px; color: #a00;");
-            lim_div.set_text_content(Some(&format!(
-                "Shadows use the flat prism top ({} m), not the ridge ({} m): the CPU engine extrudes flat prisms, so a pitched roof's ridge is metadata only.",
-                fmt_clean_f64(b.roof_height),
-                fmt_clean_f64(rh)
-            )));
-            let _ = box_div.append_child(&lim_div);
+            if roof.faces_3d.is_empty() {
+                let lim_div = el(doc, "div");
+                let _ = lim_div.set_attribute("data-testid", "roof-flat-prism-limitation");
+                let _ = lim_div.set_attribute("style", "margin-top: 2px; color: #a00;");
+                lim_div.set_text_content(Some(&format!(
+                    "Shadows use the flat prism top ({} m), not the ridge ({} m): the CPU engine extrudes flat prisms, so a pitched roof's ridge is metadata only.",
+                    fmt_clean_f64(b.roof_height),
+                    fmt_clean_f64(rh)
+                )));
+                let _ = box_div.append_child(&lim_div);
+            } else {
+                let mesh_div = el(doc, "div");
+                let _ = mesh_div.set_attribute("data-testid", "roof-3d-mesh-status");
+                let _ = mesh_div.set_attribute("style", "margin-top: 2px; color: #2f855a;");
+                mesh_div.set_text_content(Some(&format!(
+                    "3D LoD2 roof mesh active ({} surface(s), eaves {} m, ridge {} m): shadows and rays intersect surveyed 3D roof geometry.",
+                    roof.faces_3d.len(),
+                    fmt_clean_f64(b.roof_height),
+                    fmt_clean_f64(rh)
+                )));
+                let _ = box_div.append_child(&mesh_div);
+            }
         }
     }
 
@@ -1010,6 +1151,22 @@ fn render_analysis_panel(doc: &web_sys::Document, m: &AppModel, ui: &DomUi) {
         );
         add_line(
             &format!(
+                "Global tilted irradiance (GTI) now: {:.1} W/m\u{00b2} (diffuse {:.1} + reflected {:.1} W/m\u{00b2})",
+                analysis.visibility.gti_wm2,
+                analysis.visibility.diffuse_irradiance_wm2,
+                analysis.visibility.reflected_irradiance_wm2
+            ),
+            false,
+        );
+        add_line(
+            &format!(
+                "Sky view factor (SVF): {:.2} horizontal \u{00b7} {:.2} surface",
+                analysis.exposure.sky_view_factor, analysis.exposure.surface_sky_view_factor
+            ),
+            false,
+        );
+        add_line(
+            &format!(
                 "Today's total direct sun: {:.2} h",
                 analysis.exposure.direct_sun_hours
             ),
@@ -1021,6 +1178,14 @@ fn render_analysis_panel(doc: &web_sys::Document, m: &AppModel, ui: &DomUi) {
                 "Today's clear-sky direct irradiation: {:.2} kWh/m\u{00b2} ({} Wh/m\u{00b2})",
                 wh / 1000.0,
                 wh.round() as i64
+            ),
+            false,
+        );
+        add_line(
+            &format!(
+                "Today's global tilted irradiation: {:.2} kWh/m\u{00b2} \u{00b7} PV yield: {:.2} kWh/kWp",
+                analysis.exposure.global_irradiation_wh_per_m2 / 1000.0,
+                analysis.exposure.specific_pv_yield_kwh_per_kwp
             ),
             false,
         );
@@ -1139,6 +1304,20 @@ fn render_annual_summary(
         ),
         false,
     );
+    add_line(
+        &format!(
+            "Annual global tilted irradiation (GTI): {:.1} kWh/m\u{00b2}",
+            ann.annual.annual_global_irradiation_kwh_per_m2
+        ),
+        false,
+    );
+    add_line(
+        &format!(
+            "Annual PV specific yield (PVWatts 14% loss): {:.0} kWh/kWp",
+            ann.annual.annual_specific_pv_yield_kwh_per_kwp
+        ),
+        false,
+    );
 
     let cd_title = el(doc, "div");
     let _ = cd_title.set_attribute("style", "margin-top: 6px; font-weight: 600;");
@@ -1202,6 +1381,62 @@ fn render_annual_summary(
     let _ = parent.append_child(&panel);
 }
 
+fn render_spatial_grid_panel(
+    doc: &web_sys::Document,
+    sg: &SpatialGridAnalysis,
+    parent: &web_sys::Element,
+) {
+    let box_div = el(doc, "div");
+    let _ = box_div.set_attribute("data-testid", "spatial-grid-panel");
+    let _ = box_div.set_attribute(
+        "style",
+        "margin-top: 6px; padding: 6px; border: 1px solid #cbd5e0; border-radius: 4px; background: #f7fafc;",
+    );
+    let add_line = |text: &str, bold: bool| {
+        let d = el(doc, "div");
+        if bold {
+            let _ = d.set_attribute("style", "font-weight: 600;");
+        }
+        d.set_text_content(Some(text));
+        let _ = box_div.append_child(&d);
+    };
+
+    add_line(
+        &format!(
+            "Spatial solar heatmap ({}\u{00d7}{} cells, label + colour)",
+            sg.grid.cols, sg.grid.rows
+        ),
+        true,
+    );
+    add_line(
+        &format!(
+            "Direct sun hours: min {:.1} h \u{00b7} mean {:.1} h \u{00b7} max {:.1} h",
+            sg.grid.min_direct_sun_hours,
+            sg.grid.mean_direct_sun_hours,
+            sg.grid.max_direct_sun_hours
+        ),
+        false,
+    );
+    add_line(
+        &format!(
+            "Global irradiation (GTI): {:.2}\u{2013}{:.2} kWh/m\u{00b2}",
+            sg.grid.min_global_irradiation_wh_per_m2 / 1000.0,
+            sg.grid.max_global_irradiation_wh_per_m2 / 1000.0
+        ),
+        false,
+    );
+    let backend_text = match sg.backend {
+        ComputeBackend::WebGpu => "webgpu (CPU-parity verified)".to_string(),
+        ComputeBackend::Cpu => match &sg.gpu_fallback_reason {
+            Some(reason) => format!("cpu ({reason})"),
+            None => "cpu".to_string(),
+        },
+    };
+    add_line(&format!("Compute backend: {backend_text}"), false);
+
+    let _ = parent.append_child(&box_div);
+}
+
 fn clone_dom_ui(ui: &DomUi) -> DomUi {
     DomUi {
         doc: ui.doc.clone(),
@@ -1222,6 +1457,8 @@ fn clone_dom_ui(ui: &DomUi) -> DomUi {
         scene_details_container: ui.scene_details_container.clone(),
         quality_overlay_checkbox: ui.quality_overlay_checkbox.clone(),
         quality_legend_ul: ui.quality_legend_ul.clone(),
+        toggle_grid_button: ui.toggle_grid_button.clone(),
+        spatial_grid_container: ui.spatial_grid_container.clone(),
         building_buttons_wrapper: ui.building_buttons_wrapper.clone(),
         building_buttons_row: ui.building_buttons_row.clone(),
         quality_inspector_container: ui.quality_inspector_container.clone(),
@@ -1422,6 +1659,25 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     let _ = overlay_wrap.append_child(&quality_legend_ul);
     let _ = scene_block.append_child(&overlay_wrap);
 
+    let grid_wrap = el(doc, "div");
+    let _ = grid_wrap.set_attribute("style", "margin-top: 6px;");
+    let toggle_grid_button: web_sys::HtmlButtonElement = el(doc, "button")
+        .dyn_into()
+        .expect("HtmlButtonElement");
+    let _ = toggle_grid_button.set_attribute("type", "button");
+    let _ = toggle_grid_button.set_attribute("data-testid", "toggle-spatial-grid");
+    let _ = toggle_grid_button.set_attribute(
+        "style",
+        "min-height: 36px; min-width: 44px; padding: 4px 10px;",
+    );
+    toggle_grid_button.set_text_content(Some("Compute spatial solar heatmap (10\u{00d7}10)"));
+    let _ = grid_wrap.append_child(&toggle_grid_button);
+
+    let spatial_grid_container = el(doc, "div");
+    let _ = spatial_grid_container.set_attribute("style", "display: none;");
+    let _ = grid_wrap.append_child(&spatial_grid_container);
+    let _ = scene_block.append_child(&grid_wrap);
+
     let building_buttons_wrapper = el(doc, "div");
     let _ = building_buttons_wrapper.set_attribute("style", "margin-top: 6px;");
     append_span(doc, &building_buttons_wrapper, "Buildings (click to inspect):");
@@ -1613,6 +1869,8 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
         scene_details_container,
         quality_overlay_checkbox,
         quality_legend_ul,
+        toggle_grid_button,
+        spatial_grid_container,
         building_buttons_wrapper,
         building_buttons_row,
         quality_inspector_container,
@@ -2109,6 +2367,100 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
             .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
         cb.forget();
     }
+
+    // 11. Phase 7 Spatial solar heatmap toggle (WebGPU with automatic CPU parity fallback)
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let params_opt = {
+                let mut m = model.borrow_mut();
+                if m.spatial_grid_open {
+                    m.clear_spatial_grid();
+                    None
+                } else {
+                    let Some(key) = m.current_spatial_grid_key() else {
+                        return;
+                    };
+                    let Some(loaded) = m.loaded_scene.clone() else {
+                        return;
+                    };
+                    let center = m.observation_point.unwrap_or(loaded.scene.origin);
+                    m.grid_request_generation = m.grid_request_generation.wrapping_add(1);
+                    let expected_gen = m.grid_request_generation;
+                    m.spatial_grid_key = Some(key);
+                    m.spatial_grid_open = true;
+                    m.spatial_grid_error = None;
+                    m.spatial_grid_loading = true;
+                    Some((
+                        expected_gen,
+                        m.scene_version,
+                        loaded,
+                        center,
+                        m.timestamp_ms,
+                        m.current_surface(),
+                    ))
+                }
+            };
+            sync_map_and_dom(&model, &ui_clone);
+            let Some((expected_gen, expected_ver, loaded, center, ts_ms, surface)) = params_opt
+            else {
+                return;
+            };
+
+            let model_async = Rc::clone(&model);
+            let ui_async = clone_dom_ui(&ui_clone);
+            wasm_bindgen_futures::spawn_local(async move {
+                let bbox = bbox_around(center.lon, center.lat, SPATIAL_GRID_RADIUS_M);
+                let gpu = BrowserGpuExecutor;
+                let clock = PerformanceClock;
+                let res = analyze_spatial_grid(
+                    &SpatialGridAnalysisRequest {
+                        loaded: &loaded,
+                        bbox,
+                        cols: Some(SPATIAL_GRID_DIM),
+                        rows: Some(SPATIAL_GRID_DIM),
+                        observer_height_metres: None,
+                        timestamp: ts_ms,
+                        interval_minutes: Some(15.0),
+                        surface,
+                        linke_turbidity: None,
+                    },
+                    Some(&gpu),
+                    &clock,
+                )
+                .await;
+
+                {
+                    let mut m = model_async.borrow_mut();
+                    if !m.spatial_grid_open
+                        || m.grid_request_generation != expected_gen
+                        || m.scene_version != expected_ver
+                    {
+                        return;
+                    }
+                    m.spatial_grid_loading = false;
+                    match res {
+                        Ok(sg) => {
+                            m.spatial_grid_geojson_str = spatial_grid_to_geojson(&sg.grid).to_string();
+                            m.spatial_grid_version = m.spatial_grid_version.wrapping_add(1);
+                            m.spatial_grid = Some(sg);
+                            m.spatial_grid_error = None;
+                        }
+                        Err(f) => {
+                            m.spatial_grid = None;
+                            m.spatial_grid_error = Some(f.display_text());
+                        }
+                    }
+                }
+                sync_map_and_dom(&model_async, &ui_async);
+            });
+        });
+        let _ = ui
+            .toggle_grid_button
+            .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
 }
 
 fn wire_diagnostics_global(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
@@ -2165,6 +2517,11 @@ fn wire_diagnostics_global(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
 
             let shadow_geojson_js = if map_loaded {
                 getShadowSourceData(&map_handle).await
+            } else {
+                JsValue::NULL
+            };
+            let grid_geojson_js = if map_loaded {
+                getGridSourceData(&map_handle).await
             } else {
                 JsValue::NULL
             };
@@ -2265,6 +2622,12 @@ fn wire_diagnostics_global(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
                     );
                 }
 
+                let active_backend = m
+                    .spatial_grid
+                    .as_ref()
+                    .map(|g| g.backend.as_str())
+                    .unwrap_or("cpu");
+
                 Diagnostics {
                     ready: m.map_loaded,
                     state: Some(m.state.clone()),
@@ -2276,11 +2639,12 @@ fn wire_diagnostics_global(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
                     obstacle_count,
                     terrain_status,
                     provider_failures,
-                    backend: "cpu",
+                    backend: active_backend,
                     sun: m.current_sun(),
                     query_timings_ms,
                     analysis: m.analysis.clone(),
                     annual_analysis: m.annual_analysis.clone(),
+                    spatial_grid: m.spatial_grid.clone(),
                     quality,
                     reasons,
                 }
@@ -2290,6 +2654,7 @@ fn wire_diagnostics_global(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
                 .map_err(|e| JsValue::from_str(&format!("serialize diagnostics: {e}")))?;
             let obj = js_sys::JSON::parse(&json_str)?;
             js_sys::Reflect::set(&obj, &JsValue::from_str("shadowGeoJson"), &shadow_geojson_js)?;
+            js_sys::Reflect::set(&obj, &JsValue::from_str("gridGeoJson"), &grid_geojson_js)?;
             Ok(obj)
         })
     });
@@ -2362,6 +2727,15 @@ pub fn boot() -> Result<(), JsValue> {
         annual_error: None,
         selected_building_id: None,
         quality_overlay_on: false,
+        spatial_grid_open: false,
+        spatial_grid_loading: false,
+        grid_request_generation: 0,
+        spatial_grid_key: None,
+        spatial_grid: None,
+        spatial_grid_error: None,
+        spatial_grid_geojson_str: empty_feature_collection().to_string(),
+        spatial_grid_version: 0,
+        pushed_grid_version: None,
         playback_interval_id: None,
         playback_tick_closure: None,
     };

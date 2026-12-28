@@ -1,6 +1,9 @@
 //! Thin `wasm-bindgen` FFI bindings to `./maplibre-bridge.js` and browser provider transports.
 
-use opensun_analysis::{Clock, OverpassFetchError, OverpassRawResponse, OverpassTransport};
+use opensun_analysis::{
+    Clock, GpuGridBuffers, GpuGridExecutor, GpuGridRawOutput, OverpassFetchError,
+    OverpassRawResponse, OverpassTransport, workgroup_count_1d,
+};
 use opensun_terrain::{DecodedImage, DemTileFetchError, DemTileTransport};
 use wasm_bindgen::prelude::*;
 
@@ -29,7 +32,9 @@ extern "C" {
 
     pub fn setSourceData(map: &JsValue, source_id: &str, geojson_json: &str);
     pub fn setQualityOverlayVisibility(map: &JsValue, visible: bool);
+    pub fn setGridOverlayVisibility(map: &JsValue, visible: bool);
     pub async fn getShadowSourceData(map: &JsValue) -> JsValue;
+    pub async fn getGridSourceData(map: &JsValue) -> JsValue;
     pub fn getCamera(map: &JsValue) -> JsValue;
     pub fn flyToCenter(map: &JsValue, lon: f64, lat: f64, zoom: f64);
     pub fn queryRenderedFeatureCount(map: &JsValue) -> JsValue;
@@ -44,6 +49,21 @@ extern "C" {
     pub fn canDecodeImages() -> bool;
     pub async fn fetchAndDecodeRgba(url: &str, timeout_ms: f64) -> JsValue;
     pub async fn readFileAsText(file: &web_sys::File) -> JsValue;
+    #[allow(clippy::too_many_arguments)]
+    pub async fn executeWebGpuSpatialGrid(
+        wgsl_source: &str,
+        workgroup_count: u32,
+        cell_count: u32,
+        header_u32: &js_sys::Uint32Array,
+        header_f32: &js_sys::Float32Array,
+        cells_f32: &js_sys::Float32Array,
+        rays_f32: &js_sys::Float32Array,
+        prisms_f32: &js_sys::Float32Array,
+        rings_u32: &js_sys::Uint32Array,
+        verts_f32: &js_sys::Float32Array,
+        roof_tris_f32: &js_sys::Float32Array,
+        dem_heights_f32: &js_sys::Float32Array,
+    ) -> JsValue;
 }
 
 pub fn js_bool(obj: &JsValue, key: &str) -> bool {
@@ -173,5 +193,58 @@ impl DemTileTransport for BrowserDemTransport {
                 Err(DemTileFetchError::Transport("network error".to_string()))
             }
         }
+    }
+}
+
+/// Browser W3C WebGPU (`navigator.gpu`) adapter implementing [`GpuGridExecutor`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BrowserGpuExecutor;
+
+impl GpuGridExecutor for BrowserGpuExecutor {
+    async fn execute_grid(
+        &self,
+        wgsl_source: &str,
+        buffers: &GpuGridBuffers,
+    ) -> Result<GpuGridRawOutput, String> {
+        let wg_count = workgroup_count_1d(buffers.cell_count);
+        let h_u32 = js_sys::Uint32Array::from(buffers.header_u32.as_slice());
+        let h_f32 = js_sys::Float32Array::from(buffers.header_f32.as_slice());
+        let cells = js_sys::Float32Array::from(buffers.cells_binding_f32());
+        let rays = js_sys::Float32Array::from(buffers.rays_binding_f32());
+        let prisms = js_sys::Float32Array::from(buffers.prisms_binding_f32());
+        let rings = js_sys::Uint32Array::from(buffers.rings_binding_u32());
+        let verts = js_sys::Float32Array::from(buffers.verts_binding_f32());
+        let roof_tris = js_sys::Float32Array::from(buffers.roof_tris_binding_f32());
+        let dem = js_sys::Float32Array::from(buffers.dem_heights_binding_f32());
+
+        let res = executeWebGpuSpatialGrid(
+            wgsl_source,
+            wg_count,
+            buffers.cell_count,
+            &h_u32,
+            &h_f32,
+            &cells,
+            &rays,
+            &prisms,
+            &rings,
+            &verts,
+            &roof_tris,
+            &dem,
+        )
+        .await;
+
+        if !js_bool(&res, "ok") {
+            let msg = js_string(&res, "error")
+                .unwrap_or_else(|| "WebGPU execution failed".to_string());
+            return Err(msg);
+        }
+        let val = js_sys::Reflect::get(&res, &JsValue::from_str("outF32"))
+            .map_err(|_| "missing outF32 from WebGPU result".to_string())?;
+        if val.is_null() || val.is_undefined() {
+            return Err("null outF32 from WebGPU result".to_string());
+        }
+        let flat = js_sys::Float32Array::new(&val).to_vec();
+        GpuGridRawOutput::from_interleaved_vec2(&flat, buffers.cell_count as usize)
+            .map_err(|f| f.display_text())
     }
 }

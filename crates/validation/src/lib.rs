@@ -12,4 +12,6 @@ mod pvlib;
 #[cfg(test)]
 mod ref_phase3_4;
 #[cfg(test)]
+mod ref_phase5_7;
+#[cfg(test)]
 mod ref_scenes;

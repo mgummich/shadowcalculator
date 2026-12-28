@@ -4,11 +4,12 @@ use crate::scene::{
     Observer, PreparedScene, TerrainInput, ground_elevation, prepare_scene,
     resolve_obstacle_transmission, validate_lon_lat, validate_observer,
 };
+use crate::svf::{SkyViewOptions, sky_view_with_prepared};
 use opensun_data_model::{Failure, OpenSunResult, Scene};
-use opensun_geometry::{LonLatDeg, RayHit, Vec3, lon_lat_to_enu, ray_vs_prism};
+use opensun_geometry::{LonLatDeg, RayHit, Vec3, lon_lat_to_enu, ray_vs_prism, ray_vs_roof_mesh};
 use opensun_solar::{
-    DEFAULT_LINKE_TURBIDITY, PlaneOfArrayIrradianceInput, SELF_SHADE_COS_EPS, SunPositionInput,
-    plane_of_array_direct_irradiance, surface_cos_incidence, try_get_sun_position,
+    DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, GlobalTiltedIrradianceInput, SELF_SHADE_COS_EPS,
+    SunPositionInput, global_tilted_irradiance, surface_cos_incidence, try_get_sun_position,
 };
 use opensun_terrain::{HorizonMarchOptions, is_sun_blocked_by_terrain, march_terrain_horizon};
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,11 @@ pub struct PointVisibility {
     pub cos_incidence: f64,
     pub dni_wm2: f64,
     pub direct_irradiance_wm2: f64,
+    pub ghi_wm2: f64,
+    pub dhi_wm2: f64,
+    pub diffuse_irradiance_wm2: f64,
+    pub reflected_irradiance_wm2: f64,
+    pub gti_wm2: f64,
     pub limitations: Vec<Failure>,
 }
 
@@ -192,6 +198,7 @@ pub(crate) fn visibility_sample_only(
     ground_m: f64,
     observer: &Observer,
     resolved: ResolvedSun,
+    svf: (f64, f64),
     terrain: Option<&TerrainInput>,
 ) -> OpenSunResult<PointVisibility> {
     let sun = resolved.sun;
@@ -199,23 +206,27 @@ pub(crate) fn visibility_sample_only(
         .map_err(Failure::malformed)?;
     let elevation_metres = ground_m.max(0.0);
     let linke_turbidity = observer.linke_turbidity.unwrap_or(DEFAULT_LINKE_TURBIDITY);
+    let (svf_h, svf_s) = svf;
 
     let finish = |occlusion: Occlusion,
                   attenuation: f64,
                   sample_limitations: Vec<Failure>|
      -> OpenSunResult<PointVisibility> {
-        let poa = plane_of_array_direct_irradiance(PlaneOfArrayIrradianceInput {
+        let gti = global_tilted_irradiance(GlobalTiltedIrradianceInput {
             altitude_rad: sun.altitude_rad,
             azimuth_rad: sun.azimuth_rad,
             attenuation,
             surface: observer.surface,
+            svf_horizontal: svf_h,
+            svf_surface: svf_s,
+            albedo: DEFAULT_ALBEDO,
             earth_sun_distance_au: resolved.earth_sun_distance_au,
             elevation_metres,
             linke_turbidity,
         })
         .map_err(Failure::malformed)?;
         let self_shaded = observer.surface.is_some_and(|s| s.tilt_rad > 0.0)
-            && poa.cos_incidence <= SELF_SHADE_COS_EPS;
+            && gti.cos_incidence <= SELF_SHADE_COS_EPS;
         Ok(PointVisibility {
             sunny: sun.altitude_rad > 0.0
                 && !self_shaded
@@ -223,9 +234,14 @@ pub(crate) fn visibility_sample_only(
             attenuation,
             sun,
             occlusion,
-            cos_incidence: poa.cos_incidence,
-            dni_wm2: poa.dni_wm2,
-            direct_irradiance_wm2: poa.poa_direct_wm2,
+            cos_incidence: gti.cos_incidence,
+            dni_wm2: gti.dni_wm2,
+            direct_irradiance_wm2: gti.poa_direct_wm2,
+            ghi_wm2: gti.ghi_wm2,
+            dhi_wm2: gti.dhi_wm2,
+            diffuse_irradiance_wm2: gti.poa_diffuse_wm2,
+            reflected_irradiance_wm2: gti.poa_reflected_wm2,
+            gti_wm2: gti.gti_wm2,
             limitations: sample_limitations,
         })
     };
@@ -276,16 +292,21 @@ pub(crate) fn visibility_sample_only(
 
     let dir = sun_direction_enu(sun);
     for b in &prepared.buildings {
-        for prism in &b.prisms {
-            if matches!(ray_vs_prism(origin, dir, prism), RayHit::Hit { .. }) {
-                return finish(
-                    Occlusion::Building {
-                        obstacle_id: b.id.clone(),
-                    },
-                    0.0,
-                    sample_limitations,
-                );
-            }
+        let hit_prism = b
+            .prisms
+            .iter()
+            .any(|prism| matches!(ray_vs_prism(origin, dir, prism), RayHit::Hit { .. }));
+        let hit_roof = b.roof_mesh.as_ref().is_some_and(|(mesh, eaves_u)| {
+            matches!(ray_vs_roof_mesh(origin, dir, mesh, *eaves_u), RayHit::Hit { .. })
+        });
+        if hit_prism || hit_roof {
+            return finish(
+                Occlusion::Building {
+                    obstacle_id: b.id.clone(),
+                },
+                0.0,
+                sample_limitations,
+            );
         }
     }
 
@@ -338,7 +359,23 @@ pub fn visibility_at(
         )));
     }
     let resolved = resolve_sun_at_coords(observer.lon, observer.lat, when)?;
-    let mut result = visibility_sample_only(prepared, origin, ground_m, observer, resolved, terrain)?;
+    let svf = sky_view_with_prepared(
+        prepared,
+        origin,
+        observer,
+        resolved.timestamp_ms,
+        SkyViewOptions::default(),
+        terrain,
+    )?;
+    let mut result = visibility_sample_only(
+        prepared,
+        origin,
+        ground_m,
+        observer,
+        resolved,
+        (svf.svf_horizontal, svf.svf_surface),
+        terrain,
+    )?;
     let mut full_limitations = prepared.limitations.clone();
     full_limitations.extend(result.limitations);
     result.limitations = full_limitations;
@@ -356,8 +393,23 @@ pub fn point_sun_visibility(
     let resolved = resolve_sun_at_coords(observer.lon, observer.lat, when)?;
     let prepared = prepare_scene(scene, terrain)?;
     let (origin, ground_m) = observer_position_and_ground(scene, observer, terrain)?;
-    let mut result =
-        visibility_sample_only(&prepared, origin, ground_m, observer, resolved, terrain)?;
+    let svf = sky_view_with_prepared(
+        &prepared,
+        origin,
+        observer,
+        resolved.timestamp_ms,
+        SkyViewOptions::default(),
+        terrain,
+    )?;
+    let mut result = visibility_sample_only(
+        &prepared,
+        origin,
+        ground_m,
+        observer,
+        resolved,
+        (svf.svf_horizontal, svf.svf_surface),
+        terrain,
+    )?;
     let mut full_limitations = prepared.limitations;
     full_limitations.extend(result.limitations);
     result.limitations = full_limitations;
@@ -1139,5 +1191,125 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn lod2_gabled_roof_visibility_and_hay_davies_gti_invariants() {
+        use opensun_data_model::{RoofResult, RoofShape};
+
+        // 1. Unobstructed horizontal GTI closure: gti_wm2 == ghi_wm2.
+        let empty = Scene {
+            origin: ORIGIN,
+            buildings: vec![],
+            vegetation: vec![],
+            terrain: None,
+        };
+        let open_vis = vis(&empty, 0.0, 0.0, 0.0, sun_45_south());
+        assert!(open_vis.ghi_wm2 > 500.0);
+        assert!(open_vis.dhi_wm2 > 20.0);
+        assert_eq!(open_vis.reflected_irradiance_wm2, 0.0);
+        assert!((open_vis.gti_wm2 - open_vis.ghi_wm2).abs() < 1e-11);
+
+        // 2. Shaded point (north of 10 m cube) has 0 direct beam, yet positive diffuse/GTI!
+        let cube = cube_scene();
+        let shaded = vis(&cube, 0.0, 8.0, 0.0, sun_45_south());
+        assert!(!shaded.sunny);
+        assert_eq!(shaded.direct_irradiance_wm2, 0.0);
+        assert!(shaded.diffuse_irradiance_wm2 > 10.0);
+        assert!(
+            (shaded.gti_wm2 - (shaded.diffuse_irradiance_wm2 + shaded.reflected_irradiance_wm2))
+                .abs()
+                < 1e-12
+        );
+        assert!(shaded.gti_wm2 > 10.0 && shaded.gti_wm2 < open_vis.gti_wm2);
+
+        //Shaded tilted south wall also gets positive ground-reflected + sky diffuse irradiance.
+        let p_wall = at(0.0, 8.0);
+        let shaded_wall = point_sun_visibility(
+            &cube,
+            &Observer {
+                lon: p_wall.lon,
+                lat: p_wall.lat,
+                height_above_ground: 1.5,
+                surface: Some(SurfaceOrientation {
+                    tilt_rad: FRAC_PI_2,
+                    azimuth_rad: PI,
+                }),
+                linke_turbidity: None,
+            },
+            When::Angles(sun_45_south()),
+            None,
+        )
+        .expect("shaded wall ok");
+        assert_eq!(shaded_wall.direct_irradiance_wm2, 0.0);
+        assert!(shaded_wall.diffuse_irradiance_wm2 > 0.0);
+        assert!(shaded_wall.reflected_irradiance_wm2 > 0.0);
+        assert!(
+            (shaded_wall.gti_wm2
+                - (shaded_wall.diffuse_irradiance_wm2 + shaded_wall.reflected_irradiance_wm2))
+                .abs()
+                < 1e-12
+        );
+
+        // 3. 3D LoD2 gabled roof: 10 m x 10 m [-5..5] x [-5..5], eaves = 3.0 m, E-W ridge at n = 0, z = 9.0 m.
+        let ring_3d = |pts: &[(f64, f64, f64)]| -> Vec<Position> {
+            let mut r: Vec<Position> = pts
+                .iter()
+                .map(|&(e, n, z)| {
+                    let ll = at(e, n);
+                    vec![ll.lon, ll.lat, z]
+                })
+                .collect();
+            r.push(r[0].clone());
+            r
+        };
+        let south_slope = ring_3d(&[(-5.0, -5.0, 3.0), (5.0, -5.0, 3.0), (5.0, 0.0, 9.0), (-5.0, 0.0, 9.0)]);
+        let north_slope = ring_3d(&[(5.0, 5.0, 3.0), (-5.0, 5.0, 3.0), (-5.0, 0.0, 9.0), (5.0, 0.0, 9.0)]);
+
+        let mut gabled_scene = cube_scene();
+        gabled_scene.buildings[0].id = "gabled".to_string();
+        gabled_scene.buildings[0].roof_height = 3.0;
+        gabled_scene.buildings[0].roof = Some(RoofResult {
+            shape: RoofShape::Gabled,
+            ridge_height: Some(9.0),
+            quality: data_quality(
+                DataQualityLevel::Authoritative,
+                DataSourceRef::new("cityjson", Some("gabled".to_string())),
+                vec![],
+                vec![],
+            ),
+            faces_3d: vec![vec![south_slope], vec![north_slope]],
+        });
+
+        // Flat 3 m eaves at n = +5 only shades to n = 8.0 m at 45° south sun,
+        // whereas 9 m ridge at n = 0 shades to n = 9.0 m!
+        let v_ridge_shaded = vis(&gabled_scene, 0.0, 8.6, 0.0, sun_45_south());
+        assert!(!v_ridge_shaded.sunny);
+        assert_eq!(
+            v_ridge_shaded.occlusion,
+            Occlusion::Building {
+                obstacle_id: "gabled".to_string()
+            }
+        );
+        let v_ridge_lit = vis(&gabled_scene, 0.0, 9.4, 0.0, sun_45_south());
+        assert!(v_ridge_lit.sunny);
+        assert_eq!(v_ridge_lit.occlusion, Occlusion::Clear);
+
+        // Due-West 45° sun (`azimuth = 3π/2`): East gable curtain apex shades (13.5, 0.0) while flank (11.0, 4.0) is lit!
+        let sun_45_west = SunAngles {
+            altitude_rad: FRAC_PI_4,
+            azimuth_rad: 3.0 * FRAC_PI_2,
+        };
+        let v_apex = vis(&gabled_scene, 13.5, 0.0, 0.0, sun_45_west);
+        assert!(!v_apex.sunny);
+        assert_eq!(
+            v_apex.occlusion,
+            Occlusion::Building {
+                obstacle_id: "gabled".to_string()
+            }
+        );
+        let v_flank = vis(&gabled_scene, 11.0, 4.0, 0.0, sun_45_west);
+        assert!(v_flank.sunny);
+        assert_eq!(v_flank.occlusion, Occlusion::Clear);
     }
 }

@@ -3,7 +3,9 @@
 use opensun_data_model::{
     Failure, Footprint, Geometry, OpenSunResult, PhenologyWindow, Position, Scene, TerrainModel,
 };
-use opensun_geometry::{LonLatDeg, PolygonWithHoles, Prism, Ring, lon_lat_to_enu};
+use opensun_geometry::{
+    LonLatDeg, PolygonWithHoles, Prism, Ring, RoofMesh, Vec3, build_roof_mesh, lon_lat_to_enu,
+};
 use opensun_solar::{SurfaceOrientation, surface_normal_enu};
 use opensun_terrain::{ElevationGrid, sample_elevation};
 use serde::{Deserialize, Serialize};
@@ -76,6 +78,8 @@ pub struct PreparedObstacle {
     pub transmission: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub phenology: Option<PhenologyWindow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof_mesh: Option<(RoofMesh, f64)>,
 }
 
 /// Deterministically ordered scene prisms ready for ray casting or planar projection.
@@ -219,6 +223,104 @@ fn footprint_to_prisms(
     }
 }
 
+fn first_footprint_anchor(footprint: &Footprint) -> Option<&Position> {
+    let outer = match footprint {
+        Footprint::Polygon(rings) => rings.first(),
+        Footprint::MultiPolygon(polys) => polys.first().and_then(|rings| rings.first()),
+    }?;
+    outer.first()
+}
+
+fn prepare_building_roof_mesh(
+    origin: LonLatDeg,
+    terrain: Option<&TerrainInput>,
+    b: &opensun_data_model::BuildingObstacle,
+    limitations: &mut Vec<Failure>,
+) -> OpenSunResult<Option<(RoofMesh, f64)>> {
+    let Some(roof) = &b.roof else {
+        return Ok(None);
+    };
+    if roof.faces_3d.is_empty() {
+        return Ok(None);
+    }
+    let ground = match first_footprint_anchor(&b.footprint) {
+        Some(anchor) => {
+            if anchor.len() < 2 || !anchor[0].is_finite() || !anchor[1].is_finite() {
+                return Err(Failure::malformed("polygon outer ring anchor is invalid"));
+            }
+            ground_elevation(terrain, anchor[0], anchor[1])?
+        }
+        None => ground_elevation(terrain, origin.lon, origin.lat)?,
+    };
+    let default_rel_z = b.roof_height - b.base_height;
+    let z_of = |pos: &Position| pos.get(2).copied().unwrap_or(default_rel_z);
+
+    let mut has_interior_hole = false;
+    let mut polys_3d = Vec::with_capacity(roof.faces_3d.len());
+    for face in &roof.faces_3d {
+        if face.len() > 1 {
+            has_interior_hole = true;
+        }
+        for ring in face {
+            for pos in ring {
+                if pos.len() < 2
+                    || !pos[0].is_finite()
+                    || !pos[1].is_finite()
+                    || pos.get(2).is_some_and(|z| !z.is_finite())
+                {
+                    return Err(Failure::malformed(
+                        "3D roof face ring contains invalid position",
+                    ));
+                }
+            }
+        }
+        let Some(outer) = face.first() else {
+            continue;
+        };
+        if outer.is_empty() {
+            continue;
+        }
+        let n = outer.len();
+        let closed = n >= 2
+            && outer[n - 1][0] == outer[0][0]
+            && outer[n - 1][1] == outer[0][1]
+            && z_of(&outer[n - 1]) == z_of(&outer[0]);
+        let count = if closed { n - 1 } else { n };
+        if count < 3 {
+            continue;
+        }
+        let mut ring_3d = Vec::with_capacity(count);
+        for pos in &outer[..count] {
+            let enu = lon_lat_to_enu(
+                origin,
+                LonLatDeg {
+                    lon: pos[0],
+                    lat: pos[1],
+                },
+            );
+            ring_3d.push(Vec3 {
+                e: enu.e,
+                n: enu.n,
+                u: ground + b.base_height + z_of(pos),
+            });
+        }
+        polys_3d.push(ring_3d);
+    }
+
+    let mesh = build_roof_mesh(&polys_3d);
+    if mesh.triangles.is_empty() {
+        Ok(None)
+    } else {
+        if has_interior_hole {
+            limitations.push(Failure::limitation(format!(
+                "building {}: 3D roof face contains interior hole ring(s); triangulated outer boundary only (interior roof openings treated as opaque)",
+                b.id
+            )));
+        }
+        Ok(Some((mesh, ground + b.roof_height)))
+    }
+}
+
 /// Reduce a [`Scene`] to ENU prisms once for single-point or temporal queries.
 pub fn prepare_scene(scene: &Scene, terrain: Option<&TerrainInput>) -> OpenSunResult<PreparedScene> {
     validate_lon_lat(scene.origin.lon, scene.origin.lat, "scene.origin")?;
@@ -248,12 +350,14 @@ pub fn prepare_scene(scene: &Scene, terrain: Option<&TerrainInput>) -> OpenSunRe
     let mut buildings = Vec::with_capacity(scene.buildings.len());
     for b in &scene.buildings {
         let prisms = footprint_to_prisms(origin, terrain, &b.footprint, b.base_height, b.roof_height)?;
+        let roof_mesh = prepare_building_roof_mesh(origin, terrain, b, &mut limitations)?;
         buildings.push(PreparedObstacle {
             id: b.id.clone(),
             obstacle_class: ObstacleClass::Building,
             prisms,
             transmission: 0.0,
             phenology: None,
+            roof_mesh,
         });
     }
 
@@ -303,6 +407,7 @@ pub fn prepare_scene(scene: &Scene, terrain: Option<&TerrainInput>) -> OpenSunRe
             prisms,
             transmission: v.transmission.direct,
             phenology: v.phenology,
+            roof_mesh: None,
         });
     }
 
@@ -494,6 +599,73 @@ mod tests {
         assert!(prepared.limitations.iter().any(|f| {
             f.detail()
                 == "vegetation row: LineString geometry has no volume and was not modelled as an occluder"
+        }));
+    }
+
+    #[test]
+    fn roof_face_interior_hole_ring_records_data_limitation_and_validates_coords() {
+        use opensun_data_model::{
+            BuildingObstacle, DataQualityLevel, DataSourceRef, HeightQuality, RoofResult,
+            RoofShape, data_quality,
+        };
+
+        let origin = SceneOrigin { lon: 11.58, lat: 48.14 };
+        let src = DataSourceRef {
+            provider: "cityjson".to_string(),
+            source_id: Some("b-hole".to_string()),
+            dataset: None,
+            version: None,
+        };
+        let outer = vec![
+            vec![11.5800, 48.1400, 6.0],
+            vec![11.5802, 48.1400, 6.0],
+            vec![11.5802, 48.1401, 10.0],
+            vec![11.5800, 48.1401, 10.0],
+            vec![11.5800, 48.1400, 6.0],
+        ];
+        let hole = vec![
+            vec![11.58005, 48.14002, 7.0],
+            vec![11.58015, 48.14002, 7.0],
+            vec![11.58015, 48.14008, 9.0],
+            vec![11.58005, 48.14002, 7.0],
+        ];
+        let scene = Scene {
+            origin,
+            buildings: vec![BuildingObstacle {
+                id: "b-hole".to_string(),
+                footprint: Footprint::Polygon(vec![vec![
+                    vec![11.5800, 48.1400],
+                    vec![11.5802, 48.1400],
+                    vec![11.5802, 48.1401],
+                    vec![11.5800, 48.1401],
+                    vec![11.5800, 48.1400],
+                ]]),
+                base_height: 0.0,
+                roof_height: 6.0,
+                height_quality: HeightQuality::Surveyed,
+                source: Source {
+                    provider: "cityjson".to_string(),
+                    source_id: "b-hole".to_string(),
+                },
+                quality: None,
+                height_method: None,
+                roof: Some(RoofResult {
+                    shape: RoofShape::Gabled,
+                    ridge_height: Some(10.0),
+                    quality: data_quality(DataQualityLevel::Authoritative, src, vec![], vec![]),
+                    faces_3d: vec![vec![outer, hole]],
+                }),
+                conflicts: None,
+                merged_from: None,
+            }],
+            vegetation: vec![],
+            terrain: None,
+        };
+
+        let prepared = prepare_scene(&scene, None).expect("prepare succeeded");
+        assert!(prepared.buildings[0].roof_mesh.is_some());
+        assert!(prepared.limitations.iter().any(|f| {
+            f.detail().contains("building b-hole: 3D roof face contains interior hole ring(s)")
         }));
     }
 }

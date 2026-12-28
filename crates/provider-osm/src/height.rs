@@ -325,6 +325,7 @@ fn build_roof_result(
             sources: vec![DataSourceRef::new(PROVIDER, Some(source_id.to_string()))],
             assumptions,
         },
+        faces_3d: Vec::new(),
     }
 }
 
