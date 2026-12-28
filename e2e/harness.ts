@@ -11,7 +11,7 @@ export type Scene = {
   lat?: number;
   lon?: number;
   zoom?: number;
-  /** Named reference scene id, reserved for when scenes exist. */
+  /** Named bundled synthetic scene id (`solar`, `buildings`, `terrain`, `shadows`, `exposure`, `quality`). */
   scene?: string;
 };
 
@@ -34,22 +34,32 @@ export type Artifacts = Collected & {
 };
 
 /**
- * Origin of every `?scene=` verify scene, duplicated from
- * apps/web/src/verify-scenes.ts's `ORIGIN` (Munich). e2e must not import app source
- * (apps/web is owned elsewhere), and this coordinate is a stable part of the `?scene=`
- * contract documented in docs/DEVELOPMENT.md, not an implementation detail.
+ * Origin of every `?scene=` verify scene (`crates/opensun-web/src/verify_scenes.rs`, Munich).
+ * Kept in the black-box E2E harness because `e2e/` never imports internal crate files, and
+ * this coordinate is part of the public `?scene=` contract in `docs/DEVELOPMENT.md`.
  */
 export const VERIFY_SCENE_ORIGIN = { lon: 11.5756, lat: 48.1372 };
 
+export const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
+export const DEM_URL_GLOB = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/**/*.png";
+
 /**
- * Reads back the exact GeoJSON the app fed to MapLibre's shadow source — not
- * `queryRenderedFeatures()`, whose geometry is tile-simplified and viewport-clipped and
- * therefore unfit for a metre-precision check. MapLibre's own `GeoJSONSource.getData()`
- * returns the raw, unprocessed data passed to `setData()`.
- *
- * Read through `window.__opensun`'s `shadowGeoJson` field (apps/web/src/diagnostics.ts),
- * the app's own diagnostics seam — not by reaching into MapLibre/React internals (a
- * React fiber walk, previously used here, breaks on any unrelated hook-order change).
+ * Narrow console-error allow-list matching Chromium's built-in `"Failed to load resource: ..."`
+ * network log emitted when a test deliberately aborts or returns HTTP 5xx on a mocked `page.route`.
+ */
+export const BROWSER_NETWORK_LOG =
+  /^Failed to load resource: (net::ERR_FAILED|the server responded with a status of \d+)/;
+
+/** Click `"Load data here"` and wait until the request settles (button re-enabled). */
+export async function loadDataHere(page: Page): Promise<void> {
+  await page.getByTestId("load-data").click();
+  await expect(page.getByTestId("load-data")).toBeEnabled({ timeout: 15_000 });
+}
+
+/**
+ * Reads back the exact GeoJSON fed to MapLibre's shadow source via `window.__opensun`
+ * (`crates/opensun-web/src/diagnostics.rs`), avoiding viewport-clipped or tile-simplified
+ * `queryRenderedFeatures()` geometry.
  */
 export async function getShadowGeoJson(
   page: Page,
@@ -60,22 +70,9 @@ export async function getShadowGeoJson(
 }
 
 /**
- * Waits until `window.__opensun.collect(0)` reports `map.loaded`.
- *
- * NOT `page.waitForFunction(() => promise)` (Defect C3 regression): this
- * Playwright install's default `raf` polling checks the SYNCHRONOUS return
- * value of the predicate for truthiness — a `Promise` object is always
- * truthy — so it is satisfied on the very first animation frame, before the
- * promise it returns ever resolves. The wait becomes a near no-op: every
- * caller raced the map's real "load" event and only usually won because a
- * subsequent `waitForLoadState("networkidle")` happened to add enough slack.
- * Proof: `window.__opensun.collect(0).then((d) => d.map.loaded)` observed
- * resolving in ~1/6 real runs before the map had actually loaded, with
- * `getShadowGeoJson` then failing because no source existed yet.
- *
- * This polls from Node instead, via repeated `page.evaluate()` calls —
- * `evaluate()` itself correctly awaits an async page function on every call,
- * so each poll observes the real, current value.
+ * Polls `window.__opensun.collect(0)` from Node until `map.loaded` is true.
+ * Uses `page.evaluate()` rather than `page.waitForFunction(() => promise)` because
+ * `raf` polling treats an unawaited `Promise` return value as synchronously truthy.
  */
 export async function waitForMapLoaded(page: Page, timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -123,13 +120,9 @@ export async function runScenario(
   await page.waitForLoadState("networkidle");
   if (act) await act(page);
 
-  // A MapLibre style change reaches the canvas several render frames after the React update
-  // that caused it (measured: 4 renders for the quality-overlay toggle), so a screenshot
-  // taken right after `act` captures the state BEFORE the action — an artifact that
-  // silently contradicts the feature it is supposed to evidence. `waitForPaint` goes
-  // through the app's own diagnostics seam and resolves true only once the map has painted
-  // a frame reflecting everything queued so far; false means it timed out and the artifact
-  // below may show a stale or partial frame, which must fail loudly, not pass quietly.
+  // MapLibre style/source updates reach the WebGL canvas asynchronously across render frames,
+  // so `waitForPaint()` waits until a frame reflecting all queued updates has painted before
+  // capturing `screenshot.png`.
   const painted = await page.evaluate(() => window.__opensun.waitForPaint());
   expect(painted, `${name}: the map never painted after the scenario action (screenshot would be stale)`).toBe(true);
 

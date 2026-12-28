@@ -8,6 +8,7 @@ use opensun_data_model::{
 };
 use opensun_geometry::{
     EPS_LENGTH, LonLatDeg, Triangle3, Vec2, Vec3, build_roof_mesh, enu_to_lon_lat, lon_lat_to_enu,
+    positions_to_enu_ring,
 };
 use opensun_solar::{
     DEFAULT_LINKE_TURBIDITY, MAX_TEMPORAL_SAMPLES, MIN_TEMPORAL_INTERVAL_MINUTES,
@@ -293,30 +294,7 @@ fn resolve_vegetation_transmission(v: &VegetationObstacle, mid_ms: f64) -> f64 {
 }
 
 fn to_ring_enu(origin: LonLatDeg, positions: &[Position]) -> OpenSunResult<Vec<Vec2>> {
-    let n = positions.len();
-    if n == 0 {
-        return Ok(Vec::new());
-    }
-    for p in positions {
-        if p.len() < 2 || !p[0].is_finite() || !p[1].is_finite() {
-            return Err(Failure::malformed("polygon ring contains invalid position"));
-        }
-    }
-    let closed = n >= 2
-        && positions[n - 1][0] == positions[0][0]
-        && positions[n - 1][1] == positions[0][1];
-    let count = if closed { n - 1 } else { n };
-    let mut ring = Vec::with_capacity(count);
-    for p in &positions[..count] {
-        ring.push(lon_lat_to_enu(
-            origin,
-            LonLatDeg {
-                lon: p[0],
-                lat: p[1],
-            },
-        ));
-    }
-    Ok(ring)
+    positions_to_enu_ring(origin, positions).map_err(Failure::malformed)
 }
 
 #[derive(Debug, Clone, Copy)]

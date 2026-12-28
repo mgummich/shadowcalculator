@@ -446,8 +446,11 @@ fn scan_e2e_dir(root: &Path, dir: &Path, failures: &mut Vec<String>) {
         };
         for line in code.lines() {
             let trimmed = line.trim();
+            if trimmed.starts_with("//") || trimmed.starts_with('*') || trimmed.starts_with("/*") {
+                continue;
+            }
             if (trimmed.starts_with("import ") || trimmed.contains(" from "))
-                && (trimmed.contains("crates/") || trimmed.contains("apps/web") || trimmed.contains("dist/"))
+                && (trimmed.contains("crates/") || trimmed.contains("dist/"))
             {
                 failures.push(format!(
                     "{}: e2e must not import internal app/crate files (`{trimmed}`)",

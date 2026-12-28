@@ -888,7 +888,7 @@ mod tests {
             vec!["cube", "cube"]
         );
 
-        // DEM datum regression (Defect 2 + Defect C7): 519 m DEM matches 0 m geometry when defaulted.
+        // DEM datum check: 519 m flat DEM matches 0 m geometry when planeHeight defaults to ground elevation.
         let cube = cube_scene();
         let terrain = TerrainInput::new(flat_grid(519.0));
         let flat = projected_shadows(&cube, sun_45_south(), None, None, None).expect("ok");

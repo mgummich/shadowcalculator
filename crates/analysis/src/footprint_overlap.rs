@@ -2,7 +2,7 @@
 
 use opensun_data_model::{Footprint, Position, SceneOrigin};
 use opensun_geometry::{
-    LonLatDeg, PolygonWithHoles, Ring, Vec2, lon_lat_to_enu, point_in_polygon, signed_area,
+    LonLatDeg, PolygonWithHoles, Ring, Vec2, point_in_polygon, positions_to_enu_ring, signed_area,
 };
 
 const GRID: usize = 24;
@@ -17,22 +17,14 @@ pub struct MetricFootprint {
 }
 
 fn to_ring(origin: SceneOrigin, positions: &[Position]) -> Ring {
-    let o = LonLatDeg {
-        lon: origin.lon,
-        lat: origin.lat,
-    };
-    let n = positions.len().saturating_sub(1);
-    let mut out = Vec::with_capacity(n);
-    for p in &positions[..n] {
-        out.push(lon_lat_to_enu(
-            o,
-            LonLatDeg {
-                lon: p[0],
-                lat: p[1],
-            },
-        ));
-    }
-    out
+    positions_to_enu_ring(
+        LonLatDeg {
+            lon: origin.lon,
+            lat: origin.lat,
+        },
+        positions,
+    )
+    .unwrap_or_default()
 }
 
 fn to_part(origin: SceneOrigin, rings: &[Vec<Position>]) -> PolygonWithHoles {

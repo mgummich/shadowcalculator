@@ -30,11 +30,11 @@ boundary validators enforce the length (`2` or `3`), finiteness, and lon/lat ran
 Polygon rings are outer-first, closed, `>= 4` positions and `>= 3` distinct positions.
 
 - `BuildingObstacle` — `footprint` (`Polygon` | `MultiPolygon`), `base_height`,
-  `roof_height`, `height_quality`, `source`, plus Phase 2 provenance (`quality`,
+  `roof_height`, `height_quality`, `source`, plus provenance (`quality`,
   `height_method`, `roof`, `conflicts`, `merged_from`).
 - `VegetationObstacle` — `geometry`, `base_height`, `top_height`,
   `transmission.direct` (`0..=1` fraction of the direct beam passing through the
-  canopy), optional `phenology`, `source`, plus Phase 2 metadata (`kind`,
+  canopy), optional `phenology`, `source`, plus canopy metadata (`kind`,
   `crown_diameter_metres`, `leaf_type`, `quality`).
 - `Scene` — `origin` (lon/lat, the anchor a consumer projects ENU from),
   `buildings`, `vegetation`, optional `terrain: TerrainRef` (`provider`,
@@ -73,7 +73,7 @@ wraps the turn of the year.
 | `default` | Blanket fallback constant; says nothing about this object |
 
 There is one tier per `HeightMethod` the provider pipeline can emit (see the
-Phase 2 section), so this field and `quality.height.level` cannot disagree about
+data-quality section below), so this field and `quality.height.level` cannot disagree about
 the same value.
 
 A value is never upgraded downstream. The validator applies **no** fallback: a
@@ -152,7 +152,7 @@ renderer must not re-check it.
 
 ---
 
-# Phase 2 — Data quality, provenance and the provider pipeline
+# Data quality, provenance and the provider pipeline
 
 ## The pipeline
 
@@ -216,7 +216,7 @@ nothing about a height it emits the candidate with `height` absent, and
 selection applies the single blanket default. Otherwise a provider's own guess
 would compete against another provider's measurement and could win by accident.
 
-`HeightMethod` maps onto the Phase 1 `HeightQuality` for the legacy field:
+`HeightMethod` maps onto `HeightQuality` for the top-level summary field:
 `authoritative-lod -> surveyed`, `explicit-tag -> explicit`,
 `geometry-derived -> derived`, `levels -> levels`, `type-inference -> inferred`,
 `fallback-constant -> default`.
@@ -267,7 +267,7 @@ may come from different providers.
 | --- | --- |
 | footprint | best `DataQualityLevel`, then provider trust, then candidate id |
 | height | best `HeightMethod::rank()`, then provider trust, then candidate id; blanket default if no candidate has one |
-| roof | known shape over unknown, then quality level, then provider trust, then candidate id |
+| roof | best `DataQualityLevel`, then surveyed `faces_3d`, then known `RoofShape` over unknown, then provider trust, then candidate id |
 
 `baseHeight` comes from whichever candidate won the height, so base and roof
 stay consistent, and `roofHeight = baseHeight + height.value`.
@@ -330,7 +330,7 @@ string names its actual provenance (or says plainly that it has none).
 
 ---
 
-# Phase 3 & Phase 4 — Deciduous phenology, oriented surfaces, clear-sky irradiance, and static file import
+# Deciduous phenology, oriented surfaces, clear-sky irradiance, and static file import
 
 ## Deciduous phenology evaluation (`opensun-shadow-cpu`)
 
@@ -385,7 +385,7 @@ multi-provider imports through `conflate_buildings`.
 
 ---
 
-# Phase 5–7 — 3D LoD2 roofs, Krüger UTM/ETRS89 CRS, terrain-draped shadows, SVF/GTI/PVWatts, and 2D spatial grids with WebGPU parity
+# 3D LoD2 roofs, Krüger UTM/ETRS89 CRS, terrain-draped shadows, SVF/GTI/PVWatts, and 2D spatial grids with WebGPU parity
 
 ## Geodetic UTM & ETRS89 CityJSON reprojection (`opensun-provider-cityjson::crs`)
 
@@ -404,10 +404,11 @@ boundary with `Failure::MalformedInput`; unverified national/compound CRSs (`EPS
 ## Surveyed 3D LoD2 roof surfaces & terrain-draped shadows
 
 - `RoofResult.faces_3d` carries surveyed 3D roof surface rings (`[lon, lat, height_above_base_m]`)
-  extracted from pitched CityJSON LoD >= 2 `RoofSurface` boundaries (`ridge_height > eaves`).
+  extracted from pitched CityJSON LoD >= 2 `RoofSurface` boundaries (`ridge_height > eaves`, with
+  `AuthoritativeLod` eaves geometry taking rank-5 precedence over `attributes.measuredHeight`).
   Scalar-only roof tags from OSM/Overture leave `faces_3d` empty rather than inventing ridge
-  orientations, and `conflate_buildings` retains `faces_3d` only when `roof` and `footprint` share
-  the same winning candidate.
+  orientations, and `conflate_buildings` retains `faces_3d` only when `footprint`, `height`, and
+  `roof` all share the same winning candidate.
 - `opensun-geometry::roof3d` triangulates 3D roof faces via ear-clipping onto the dominant Newell
   normal plane, intersects rays via double-sided Möller–Trumbore + vertical gable curtains down to
   `eaves`, and projects 3D roof shadows with exact shadow-visibility duality.
@@ -430,8 +431,8 @@ boundary with `Failure::MalformedInput`; unverified national/compound CRSs (`EPS
 ## 2D spatial heatmap grid & WebGPU parity (`opensun-shadow-cpu::grid`, `opensun-shadow-gpu`)
 
 - `spatial_exposure_grid` evaluates row-major 2D spatial grids (`<= 4096` cells) of
-  `direct_sun_hours`, `direct_irradiation_wh_per_m2`, `global_irradiation_wh_per_m2`, and
-  `svf_horizontal`.
+  `direct_sun_hours`, `direct_irradiation_wh_per_m2`, `global_irradiation_wh_per_m2`,
+  `svf_horizontal`, and `svf_surface`.
 - `opensun-shadow-gpu` packs scene prisms, courtyard holes, 3D roof triangles, active sun rays, and
   resampled ENU DEM heights into 16-byte-aligned `u32`/`f32` uniform and storage buffers for
   `SPATIAL_GRID_WGSL` (`@workgroup_size(64)`).
