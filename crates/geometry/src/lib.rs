@@ -53,3 +53,37 @@ pub struct Prism {
     pub base_height: f64,
     pub roof_height: f64,
 }
+
+/// Convert a GeoJSON-like `[lon, lat, ...]` coordinate ring into an open local-ENU [`Ring`],
+/// stripping any closing duplicate vertex and rejecting non-finite or `< 2`-element positions.
+pub fn positions_to_enu_ring<P: AsRef<[f64]>>(
+    origin: LonLatDeg,
+    positions: &[P],
+) -> Result<Ring, &'static str> {
+    let n = positions.len();
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    for p in positions {
+        let coords = p.as_ref();
+        if coords.len() < 2 || !coords[0].is_finite() || !coords[1].is_finite() {
+            return Err("polygon ring contains invalid position");
+        }
+    }
+    let first = positions[0].as_ref();
+    let last = positions[n - 1].as_ref();
+    let closed = n >= 2 && last[0] == first[0] && last[1] == first[1];
+    let count = if closed { n - 1 } else { n };
+    let mut ring = Vec::with_capacity(count);
+    for p in &positions[..count] {
+        let coords = p.as_ref();
+        ring.push(lon_lat_to_enu(
+            origin,
+            LonLatDeg {
+                lon: coords[0],
+                lat: coords[1],
+            },
+        ));
+    }
+    Ok(ring)
+}

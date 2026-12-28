@@ -15,7 +15,7 @@ reproducible in tests and carries its data provenance and modelling assumptions.
 
 - Rules for contributors and agents: [AGENTS.md](AGENTS.md)
 - Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- World model & Phase 2–7 contracts: [docs/DATA_MODEL.md](docs/DATA_MODEL.md)
+- World model & data-quality contracts: [docs/DATA_MODEL.md](docs/DATA_MODEL.md)
 - Scientific validation & tolerances: [docs/SCIENTIFIC_VALIDATION.md](docs/SCIENTIFIC_VALIDATION.md)
 - Current execution state: [STATE.md](STATE.md)
 - Licensing policy: [docs/LICENSING.md](docs/LICENSING.md)

@@ -174,22 +174,8 @@ paper's fixed 67 s) — both are within the 0.001° tolerance T5. Asserted in
 
 ## 6. Licensing / attribution
 
-- Original code: Apache-2.0 (this repository) — every SPA algorithm step in
-  `crates/solar/src/lib.rs` and clear-sky irradiance step in `crates/solar/src/irradiance.rs`.
-- The SPA itself is a published algorithm (NREL/TP-560-34302); the coefficient tables are
-  published scientific constants.
-- **pvlib-python** is BSD-3-Clause, Copyright (c) pvlib-python contributors
-  (https://github.com/pvlib/pvlib-python), used here for two distinct things:
-  1. generating the reference data in `validation/pvlib/reference.json` (reference-data
-     use, explicitly permitted by AGENTS.md); and
-  2. supplying the SPA coefficient tables shipped in `crates/solar/src/spa_tables.rs`,
-     which are copied out of pvlib source by `dump_tables.py`. This is data extraction
-     from a BSD-3-Clause work and requires the licence notice to travel with it — the
-     notice block lives in `THIRD_PARTY_NOTICES.md`.
-
-  No pvlib algorithm code is present in this repository.
-- ΔT polynomials: Espenak & Meeus, published by NASA GSFC (public domain US Government
-  work).
+- Original code in `crates/solar` (`lib.rs`, `irradiance.rs`) is Apache-2.0; NREL/TP-560-34302 equations and NASA GSFC Espenak & Meeus ΔT polynomials are public-domain US Government publications.
+- `pvlib-python` (`BSD-3-Clause`) is used solely for offline reference generation (`validation/pvlib/reference.json`) and mechanical constant-table extraction (`crates/solar/src/spa_tables.rs`), with full BSD-3-Clause attribution retained in [docs/LICENSING.md](LICENSING.md) and [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
 
 ## 7. How to re-verify
 
@@ -247,6 +233,6 @@ carrying one of these as full confidence.
 | --- | --- | --- |
 | `no DEM supplied: the terrain horizon was not evaluated and all heights are taken relative to a single shared ground datum` | No DEM loaded | Terrain cannot occlude; heights are relative, not absolute |
 | `terrain horizon march truncated at N m of M m requested (...)` | The ray march leaves DEM coverage, at the instant queried OR at any sample across the day's exposure window | The horizon beyond N m is unknown, not "clear". Reported, never assumed empty. `point_exposure` / `point_exposure_in_window` accumulates grid-sample truncations separately from the instantaneous `now` evaluation |
-| `shadows are projected onto one flat plane at H m` (+ `(ground elevation at the scene origin)` when `planeHeight` was not given explicitly) `; on sloped terrain the shadow lands at the wrong height away from the origin` | Any DEM-backed scene | Shadow position is exact only where ground equals the plane's elevation |
+| `shadows are projected onto one flat plane at H m` (+ `(ground elevation at the scene origin)` when `planeHeight` was not given explicitly) `; on sloped terrain the shadow lands at the wrong height away from the origin` | DEM-backed scene queried with `drape_on_terrain: false` | Shadow position is exact only where ground equals the plane's elevation (when `drape_on_terrain: true`, enabled by default in `opensun-web` whenever a DEM is loaded, shadows are ray-draped onto the sloped DEM and emit a `DataLimitation` only if a ray leaves DEM coverage) |
 | Sampling interval | Every exposure result | Each sun/shade edge carries up to ±(interval/2); the interval is always displayed |
 | `heightQuality` below `surveyed` | Most OSM buildings | Shadow length is only as good as the guessed height; the tier is always shown |

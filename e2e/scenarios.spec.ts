@@ -4,10 +4,9 @@ import { runScenario } from "./harness";
 const MUNICH = { lat: 48.1372, lon: 11.5756, zoom: 5 };
 
 /**
- * Reference sun angles for Munich, produced by @opensun/solar (NREL SPA) and
- * cross-checked against an independent NOAA implementation: the two agree to
- * better than 0.005°. The 0.05° tolerance here proves the app is wired to the
- * real package, not the package's accuracy — that is packages/solar's own suite.
+ * Reference sun angles for Munich (NREL SPA cross-checked against NOAA to < 0.005°).
+ * The 0.05° tolerance here verifies the browser UI is wired to `opensun-solar`
+ * (whose own sub-0.0005° SPA accuracy is pinned in `crates/validation/src/pvlib.rs`).
  */
 const SUN = {
   "2026-06-21T10:00:00Z": { azimuthDeg: 142.0895, altitudeDeg: 61.1139 },
@@ -18,20 +17,9 @@ test("boot", async ({ page }) => {
   const d = await runScenario(page, "boot", { t: "2026-06-21T10:00:00Z", ...MUNICH });
   expect(d.map.loaded).toBe(true);
   expect(d.map.attribution, "basemap attribution must be visible").toContain("MapLibre");
-  // E1 fix (M1-FIX-E): `sampleFrames` drives an `easeTo` that pulls fresh
-  // basemap tiles over the network, so `renderFps` is network-bound, not a
-  // pure render-throughput number. Critic M1-CRIT-4 measured healthy runs at
-  // 10.3-31 fps on a ~61 Hz ceiling, overlapping the ~20 fps this line's old
-  // fps-ratio gate was meant to catch (a 25 ms/frame render-path regression)
-  // — no constant margin separates the two distributions, so a throughput
-  // threshold here always either flakes or loses power. Gate liveness only:
-  // a dead/stalled render loop produces ~0 renders, a slow-but-working one
-  // produces many. `renders > 0` cannot flake against the observed healthy
-  // range (min observed renders was in the double digits, never 0) and it
-  // still fails hard on the actual old failure mode this line existed for.
-  // renderFps/idleRafCadenceFps are NOT dropped: they are recorded as
-  // MEASUREMENT in artifacts/<scenario>/diagnostics.json (written by
-  // e2e/harness.ts) for anyone tracking render performance by hand.
+  // `sampleFrames` drives an `easeTo` camera move while recording `renderFps` and
+  // `idleRafCadenceFps` into `diagnostics.json`; assert render-loop liveness (`renders > 0`)
+  // without flaking on network-bound basemap tile fetches.
   expect(d.frames!.renders, "map must actually render during the camera move").toBeGreaterThan(0);
   expect(d.state?.timestampUtc).toBe("2026-06-21T10:00:00.000Z");
   expect(d.paramErrors).toEqual([]);

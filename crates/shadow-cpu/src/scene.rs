@@ -7,6 +7,7 @@ use opensun_data_model::{
 };
 use opensun_geometry::{
     LonLatDeg, PolygonWithHoles, Prism, Ring, RoofMesh, Vec3, build_roof_mesh, lon_lat_to_enu,
+    positions_to_enu_ring,
 };
 pub use opensun_solar::utc_day_of_year;
 use opensun_solar::{SurfaceOrientation, surface_normal_enu};
@@ -121,30 +122,7 @@ pub fn ground_elevation(terrain: Option<&TerrainInput>, lon: f64, lat: f64) -> O
 }
 
 fn to_ring(origin: LonLatDeg, positions: &[Position]) -> OpenSunResult<Ring> {
-    let n = positions.len();
-    if n == 0 {
-        return Ok(Vec::new());
-    }
-    for p in positions {
-        if p.len() < 2 || !p[0].is_finite() || !p[1].is_finite() {
-            return Err(Failure::malformed("polygon ring contains invalid position"));
-        }
-    }
-    let closed = n >= 2
-        && positions[n - 1][0] == positions[0][0]
-        && positions[n - 1][1] == positions[0][1];
-    let count = if closed { n - 1 } else { n };
-    let mut out = Vec::with_capacity(count);
-    for p in &positions[..count] {
-        out.push(lon_lat_to_enu(
-            origin,
-            LonLatDeg {
-                lon: p[0],
-                lat: p[1],
-            },
-        ));
-    }
-    Ok(out)
+    positions_to_enu_ring(origin, positions).map_err(Failure::malformed)
 }
 
 fn polygon_rings_to_prism(

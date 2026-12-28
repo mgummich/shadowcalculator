@@ -50,11 +50,11 @@ Dependencies point strictly downward and are enforced mechanically by
 | Crate | Allowed internal dependencies | Boundary it defends |
 | --- | --- | --- |
 | `opensun-data-model` | none | One authoritative world model and GeoJSON trust-boundary validator |
-| `opensun-solar` | none | NREL SPA solar position, orbital distance, Kasten-Young air mass, Ineichen-Perez clear-sky DNI & surface incidence |
-| `opensun-geometry` | none | WGS84 ECEF tangent-plane ENU frame, polygon-with-holes, ray-vs-prism, planar shadow projection |
+| `opensun-solar` | none | NREL SPA solar position, orbital distance, Kasten-Young air mass, Ineichen-Perez DNI/GHI/DHI, Hay-Davies GTI, PVWatts v5 yield & surface incidence |
+| `opensun-geometry` | none | WGS84 ECEF tangent-plane ENU frame, polygon-with-holes, 3D LoD2 roof triangulation, ray-vs-prism/roof, planar shadow projection |
 | `opensun-provider-osm` | `data-model` | Overpass query/transport boundary and OSM tag/height/multipolygon/vegetation parsing |
 | `opensun-provider-overture` | `data-model` | Overture GERS ids, `sources[]` cross-references, and FeatureCollection/row parsing |
-| `opensun-provider-cityjson` | `data-model` | CityJSON quantised vertex grid, CRS guard, LoD selection, and semantic surfaces |
+| `opensun-provider-cityjson` | `data-model` | CityJSON quantised vertex grid, 6th-order Krüger UTM/ETRS89 CRS reprojection, LoD selection, and 3D semantic surfaces |
 | `opensun-terrain` | `data-model`, `geometry` | Terrarium/Mapbox DEM decoding, bilinear sampling, curvature-corrected horizon march, DEM fallback |
 | `opensun-shadow-cpu` | `data-model`, `geometry`, `solar`, `terrain` | Authoritative deterministic reference engine (visibility, 3D LoD2 roofs, terrain-draped shadows, SVF, phenology, Hay-Davies GTI, PVWatts yield, daily/annual/2D-grid exposure) |
 | `opensun-shadow-gpu` | `data-model`, `geometry`, `solar`, `terrain` | Pure-Rust `f32` buffer packer, W3C WebGPU WGSL compute shader, `f32` WGSL reference emulator, and CPU-vs-GPU numerical parity validator |

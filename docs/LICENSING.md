@@ -62,7 +62,7 @@ They are tracked separately from the Apache-2.0 code licence.
 | AWS Terrain Tiles (Mapzen / tilezen joerd) | Mixed per source tile; no single licence | Must credit every source covering the viewed area, e.g. "3DEP data courtesy of the U.S. Geological Survey", "SRTM data courtesy of the U.S. Geological Survey", "© Kartverket" (NO, CC BY 4.0), "© Commonwealth of Australia (Geoscience Australia) 2017" (CC BY 4.0), "Contains information licensed under the Open Government Licence – Canada", "© Environment Agency copyright and/or database right 2015" (OGL v3), "Produced using Copernicus data and information funded by the European Union - EU-DEM layers" | Full table: https://github.com/tilezen/joerd/blob/master/docs/attribution.md. If terrain tiles are used, the app must surface the full attribution list, not a single line. |
 | USGS 3DEP / The National Map | Public domain, no usage restrictions | Not required; requested: "Data available from U.S. Geological Survey, National Geospatial Program." | Source: https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map |
 
-## Per-provider data terms (Phase 2–4)
+## Per-provider data terms
 
 Every provider implemented in `crates/provider-*` records the full set below.
 A provider is **not complete** until its row is filled in.

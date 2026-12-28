@@ -1,18 +1,23 @@
 import { expect, test, type Page } from "@playwright/test";
-import { runScenario, sceneUrl, waitForMapLoaded } from "./harness";
+import {
+  BROWSER_NETWORK_LOG,
+  DEM_URL_GLOB,
+  loadDataHere,
+  OVERPASS_URL,
+  runScenario,
+  sceneUrl,
+  waitForMapLoaded,
+} from "./harness";
 
 /**
- * Failure scenarios for `loadScene`'s two independent network fetches (buildings via
- * Overpass, terrain via AWS DEM tiles — see apps/web/src/app.tsx `handleLoadDataHere`).
- * Every scenario intercepts the network with `page.route`, so none of this suite needs
- * the real Overpass/AWS endpoints.
+ * Failure scenarios for `load_scene`'s two independent network fetches (buildings via
+ * Overpass, terrain via AWS DEM tiles — see `crates/opensun-web/src/app.rs`).
+ * Every scenario intercepts the network with `page.route`, so none of this suite hits
+ * live Overpass or AWS endpoints.
  */
 
-const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
-const DEM_URL_GLOB = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/**/*.png";
-
 const EMPTY_OVERPASS_BODY = JSON.stringify({ elements: [] });
-/** A single closed-way building, same fixture shape as packages/provider-osm/src/parse.test.ts. */
+/** A single closed-way building matching `crates/provider-osm` test fixtures. */
 const ONE_BUILDING_OVERPASS_BODY = JSON.stringify({
   elements: [
     { type: "node", id: 1, lon: 11.5756, lat: 48.1372 },
@@ -22,24 +27,6 @@ const ONE_BUILDING_OVERPASS_BODY = JSON.stringify({
     { type: "way", id: 10, nodes: [1, 2, 3, 4, 1], tags: { building: "yes" } },
   ],
 });
-
-// Chromium's DevTools logs a console *error* for every resource a fetch() gets back a
-// non-2xx status for or that a `page.route` aborts — "Failed to load resource: net::
-// ERR_FAILED" for an abort, "Failed to load resource: the server responded with a status
-// of 500 ..." for an HTTP error. Both are the BROWSER's own network log, not an
-// application error: `fetchOverpass`/`loadElevationGrid` already turn these into
-// `SourceInfo.status: "failed"` without throwing. Only the scenarios below that
-// deliberately fail a `page.route` pass this pattern to `runScenario`, and it is scoped
-// to Chromium's fixed "Failed to load resource: ..." prefix so a real thrown JS error or
-// React warning can never match it.
-const BROWSER_NETWORK_LOG = /^Failed to load resource: (net::ERR_FAILED|the server responded with a status of \d+)/;
-
-async function loadDataHere(page: Page): Promise<void> {
-  await page.getByTestId("load-data").click();
-  // The button is disabled ("Loading...") for the duration of the fetch; wait for it to
-  // re-enable so the assertions below read the settled result, not a transient one.
-  await expect(page.getByTestId("load-data")).toBeEnabled({ timeout: 15_000 });
-}
 
 async function assertStillInteractive(page: Page): Promise<void> {
   // The app must not be wedged after a provider failure: the time input still works.
@@ -143,11 +130,8 @@ test("failure: navigating away discards a pending provider load", async ({ page 
 
   await page.goto(sceneUrl({ t: "2026-06-21T10:00:00Z" }));
   await waitForMapLoaded(page);
-  // Click directly (not the `loadDataHere` helper, which awaits completion) and
-  // confirm the button is disabled — i.e. the request is genuinely still in
-  // flight — before navigating. Defect D3: the helper's own wait absorbs the
-  // whole 2s route delay, so by the time it returned nothing was in flight any
-  // more and the "race" below raced nothing.
+  // Click directly (not `loadDataHere`, which awaits completion) and confirm the button
+  // is disabled so the provider request is genuinely still in flight before navigating.
   await page.getByTestId("load-data").click();
   await expect(page.getByTestId("load-data"), "provider load must still be in flight").toBeDisabled();
 

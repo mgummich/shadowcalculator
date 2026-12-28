@@ -1,14 +1,18 @@
-import { expect, test, type Page } from "@playwright/test";
-import { runScenario } from "./harness";
+import { expect, test } from "@playwright/test";
+import {
+  BROWSER_NETWORK_LOG,
+  DEM_URL_GLOB,
+  loadDataHere,
+  OVERPASS_URL,
+  runScenario,
+} from "./harness";
 
 /**
- * Targeted e2e for H-UI: the quality/provenance inspector, the quality overlay + legend,
- * terrain provenance, and the failure-mode UX for the quality panel.
+ * Quality/provenance inspector, quality overlay + legend, terrain provenance,
+ * and partial provider-failure UX.
  *
- * Tests 1-4 drive the bundled `?scene=quality` verify scene (apps/web/src/verify-scenes.ts):
- * deterministic, no network, exactly like e2e/verify-scenes.spec.ts's other scenarios.
- * Test 5 intercepts the network the same way e2e/failures.spec.ts does — the sandbox has
- * no route to real Overpass/AWS endpoints.
+ * Tests 1-6 drive the bundled `?scene=quality` verify scene (`crates/opensun-web/src/verify_scenes.rs`).
+ * Test 7 intercepts Overpass/DEM routes offline in the same way as `e2e/failures.spec.ts`.
  */
 
 const QUALITY_T = "2026-06-21T10:00:00Z";
@@ -125,13 +129,7 @@ test("quality inspector: a ridge above the modelled top is recorded, and the fla
   expect(selected?.roof).toEqual(expect.objectContaining({ shape: "hipped", ridgeHeight: 24 }));
 });
 
-// --- Deliverable 4: failure-mode UX, driven through real network fixtures --------------
-
-const OVERPASS_URL = "https://overpass-api.de/api/interpreter";
-const DEM_URL_GLOB = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/**/*.png";
-const BROWSER_NETWORK_LOG = /^Failed to load resource: (net::ERR_FAILED|the server responded with a status of \d+)/;
-
-/** One closed-way building with an explicit height tag, same fixture shape as failures.spec.ts. */
+/** One closed-way building with an explicit height tag, matching `failures.spec.ts`. */
 const ONE_BUILDING_WITH_HEIGHT = JSON.stringify({
   elements: [
     { type: "node", id: 1, lon: 11.5756, lat: 48.1372 },
@@ -141,11 +139,6 @@ const ONE_BUILDING_WITH_HEIGHT = JSON.stringify({
     { type: "way", id: 10, nodes: [1, 2, 3, 4, 1], tags: { building: "yes", height: "12" } },
   ],
 });
-
-async function loadDataHere(page: Page): Promise<void> {
-  await page.getByTestId("load-data").click();
-  await expect(page.getByTestId("load-data")).toBeEnabled({ timeout: 15_000 });
-}
 
 test("failure mode: DEM fails alongside a successful OSM load — quality panel still works", async ({ page }) => {
   await page.route(OVERPASS_URL, (route) =>
@@ -159,10 +152,7 @@ test("failure mode: DEM fails alongside a successful OSM load — quality panel 
     { t: QUALITY_T },
     async (p) => {
       await loadDataHere(p);
-      // The valid provider's data must still be usable: its building is selectable and
-      // shows real quality/provenance, not an empty or crashed panel.
-      // The conflation seam gives OSM candidates the id `osm:<type>/<id>` (packages/provider-osm's
-      // `PROVIDER`:`osmId`), and a single OSM candidate with no other provider to merge with keeps it.
+      // Conflation preserves `osm:<type>/<id>` (`crates/provider-osm`) when unmerged.
       await p.getByTestId("building-row-osm:way/10").click();
       const inspector = p.getByTestId("quality-inspector");
       await expect(inspector).toContainText("12 m");

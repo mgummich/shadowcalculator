@@ -48,12 +48,9 @@ test("click-to-analyze: clicking the map produces a sunny/shaded result panel", 
   });
 });
 
-// Point placed via `?scene=exposure`'s own blocker building (apps/web/src/verify-scenes.ts:
-// an 8m-halfwidth, 20m-tall building 15m west of the origin) shades the origin at this
-// pinned instant (confirmed independently by calling `pointSunVisibility` directly:
-// sun altitude 29.6deg/azimuth 273.0deg, occlusion "building"), and a point 50m east of
-// the origin is clear of that shadow (shadow reaches only ~28m east of the origin: shadow
-// length 20m / tan(29.6deg) ~= 35.3m east of the blocker's own east edge at -7m).
+// `?scene=exposure` places an 8m-halfwidth, 20m-tall blocker building 15m west of the origin
+// (`crates/opensun-web/src/verify_scenes.rs`), shading the origin at 16:00Z (sun altitude 29.6°,
+// azimuth 273.0°, shadow reach ~28m east of origin) while leaving 50m east clear.
 const EXPOSURE_T = "2026-06-21T16:00:00Z";
 const CLEAR_POINT_OFFSET_M = { e: 50, n: 0 };
 
@@ -64,9 +61,8 @@ test("keyboard-only point placement (Tab + Enter, no click) updates the analysis
 
     await p.getByTestId("obs-lat").fill(String(clearPoint.lat));
     await p.getByTestId("obs-lon").fill(String(clearPoint.lon));
-    // Keyboard-only activation: Tab from the last filled field onto the button (DOM tab
-    // order in apps/web/src/app.tsx: obs-lat -> obs-lon -> set-point), then Enter. No
-    // `.click()` anywhere in this test.
+    // Keyboard-only activation: Tab from `obs-lon` onto `set-point` (`crates/opensun-web/src/app.rs`
+    // DOM tab order: `obs-lat -> obs-lon -> set-point`), then Enter.
     await p.getByTestId("obs-lon").press("Tab");
     await expect(p.getByTestId("set-point")).toBeFocused();
     await p.keyboard.press("Enter");
