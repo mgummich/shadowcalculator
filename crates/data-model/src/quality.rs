@@ -76,7 +76,11 @@ impl DataSourceRef {
     }
 
     pub fn key(&self) -> String {
-        format!("{}:{}", self.provider, self.source_id.as_deref().unwrap_or(""))
+        format!(
+            "{}:{}",
+            self.provider,
+            self.source_id.as_deref().unwrap_or("")
+        )
     }
 }
 

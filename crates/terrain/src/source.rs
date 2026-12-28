@@ -107,9 +107,9 @@ pub fn mapbox_terrain_rgb_source() -> DemSource {
 
 /// Actual ground resolution (metres/pixel) of a DEM tile at a given zoom and latitude.
 pub fn dem_resolution_metres(source: &DemSource, zoom: u32, latitude_degrees: f64) -> f64 {
-    let metres_per_pixel_at_256 =
-        (WEB_MERCATOR_METRES_PER_PIXEL_Z0 * ((latitude_degrees * PI) / 180.0).cos())
-            / 2.0_f64.powi(zoom as i32);
+    let metres_per_pixel_at_256 = (WEB_MERCATOR_METRES_PER_PIXEL_Z0
+        * ((latitude_degrees * PI) / 180.0).cos())
+        / 2.0_f64.powi(zoom as i32);
     metres_per_pixel_at_256 * (256.0 / f64::from(source.tile_size))
 }
 
@@ -928,7 +928,12 @@ mod tests {
         );
         assert!(load.terrain_ref.resolution_metres < 30.0);
         assert_eq!(load.quality.level, fine.quality);
-        assert!(!load.quality.issues.contains(&DataQualityIssue::CoarseTerrain));
+        assert!(
+            !load
+                .quality
+                .issues
+                .contains(&DataQualityIssue::CoarseTerrain)
+        );
         assert_eq!(load.terrain_ref.quality.as_ref(), Some(&load.quality));
     }
 
@@ -943,8 +948,17 @@ mod tests {
             &transport,
         ))
         .expect("partial grid");
-        assert!(load.quality.issues.contains(&DataQualityIssue::CoarseTerrain));
-        assert!(load.quality.assumptions.iter().any(|a| a.contains("3 of 4")));
+        assert!(
+            load.quality
+                .issues
+                .contains(&DataQualityIssue::CoarseTerrain)
+        );
+        assert!(
+            load.quality
+                .assumptions
+                .iter()
+                .any(|a| a.contains("3 of 4"))
+        );
     }
 
     #[test]
@@ -1047,7 +1061,10 @@ mod tests {
         assert_eq!(terrarium_source().model, TerrainModel::Unknown);
         assert_eq!(mapbox_terrain_rgb_source().model, TerrainModel::Unknown);
         assert_eq!(terrarium_source().quality, DataQualityLevel::Derived);
-        assert_eq!(mapbox_terrain_rgb_source().quality, DataQualityLevel::Derived);
+        assert_eq!(
+            mapbox_terrain_rgb_source().quality,
+            DataQualityLevel::Derived
+        );
 
         let unknown_source = DemSource {
             id: "unknown-model-fixture".to_owned(),

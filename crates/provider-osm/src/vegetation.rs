@@ -239,7 +239,13 @@ pub fn build_vegetation(
     let pheno = phenology(tags, lat);
     let crown = tag_length(tags, "diameter_crown");
     let lt = leaf_type(tags);
-    let quality = build_vegetation_quality(id, kind, top_source, geometry_provenance, transmission_value);
+    let quality = build_vegetation_quality(
+        id,
+        kind,
+        top_source,
+        geometry_provenance,
+        transmission_value,
+    );
 
     let mut raw = json!({
         "id": id,

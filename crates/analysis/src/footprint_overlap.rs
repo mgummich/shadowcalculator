@@ -37,7 +37,9 @@ fn to_part(origin: SceneOrigin, rings: &[Vec<Position>]) -> PolygonWithHoles {
 pub fn to_metric_footprint(origin: SceneOrigin, footprint: &Footprint) -> MetricFootprint {
     let parts: Vec<PolygonWithHoles> = match footprint {
         Footprint::Polygon(rings) => vec![to_part(origin, rings)],
-        Footprint::MultiPolygon(polys) => polys.iter().map(|rings| to_part(origin, rings)).collect(),
+        Footprint::MultiPolygon(polys) => {
+            polys.iter().map(|rings| to_part(origin, rings)).collect()
+        }
     };
 
     let mut min_e = f64::INFINITY;

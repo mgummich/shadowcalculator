@@ -1,10 +1,10 @@
 //! Scene reduction to ENU geometry prisms, shared vertical datum resolution, and deciduous phenology.
 
-pub use opensun_data_model::{LEAF_OFF_TRANSMISSION, is_leaf_on_day, validate_lon_lat};
 use opensun_data_model::{
     Failure, Footprint, Geometry, OpenSunResult, PhenologyWindow, Position, Scene, TerrainModel,
     extract_roof_outer_rings_positions,
 };
+pub use opensun_data_model::{LEAF_OFF_TRANSMISSION, is_leaf_on_day, validate_lon_lat};
 use opensun_geometry::{
     LonLatDeg, PolygonWithHoles, Prism, Ring, RoofMesh, Vec3, build_roof_mesh, lon_lat_to_enu,
     positions_to_enu_ring,
@@ -255,7 +255,10 @@ fn prepare_building_roof_mesh(
 }
 
 /// Reduce a [`Scene`] to ENU prisms once for single-point or temporal queries.
-pub fn prepare_scene(scene: &Scene, terrain: Option<&TerrainInput>) -> OpenSunResult<PreparedScene> {
+pub fn prepare_scene(
+    scene: &Scene,
+    terrain: Option<&TerrainInput>,
+) -> OpenSunResult<PreparedScene> {
     validate_lon_lat(scene.origin.lon, scene.origin.lat, "scene.origin")?;
     let origin = LonLatDeg {
         lon: scene.origin.lon,
@@ -282,7 +285,8 @@ pub fn prepare_scene(scene: &Scene, terrain: Option<&TerrainInput>) -> OpenSunRe
 
     let mut buildings = Vec::with_capacity(scene.buildings.len());
     for b in &scene.buildings {
-        let prisms = footprint_to_prisms(origin, terrain, &b.footprint, b.base_height, b.roof_height)?;
+        let prisms =
+            footprint_to_prisms(origin, terrain, &b.footprint, b.base_height, b.roof_height)?;
         let roof_mesh = prepare_building_roof_mesh(origin, terrain, b, &mut limitations)?;
         buildings.push(PreparedObstacle {
             id: b.id.clone(),
@@ -514,7 +518,10 @@ mod tests {
             RoofShape, data_quality,
         };
 
-        let origin = SceneOrigin { lon: 11.58, lat: 48.14 };
+        let origin = SceneOrigin {
+            lon: 11.58,
+            lat: 48.14,
+        };
         let src = DataSourceRef {
             provider: "cityjson".to_string(),
             source_id: Some("b-hole".to_string()),
@@ -570,7 +577,8 @@ mod tests {
         let prepared = prepare_scene(&scene, None).expect("prepare succeeded");
         assert!(prepared.buildings[0].roof_mesh.is_some());
         assert!(prepared.limitations.iter().any(|f| {
-            f.detail().contains("building b-hole: 3D roof face contains interior hole ring(s)")
+            f.detail()
+                .contains("building b-hole: 3D roof face contains interior hole ring(s)")
         }));
     }
 }

@@ -79,8 +79,10 @@ pub fn surface_cos_incidence(
     if s.tilt_rad == 0.0 {
         return Ok(altitude_rad.sin());
     }
-    Ok(altitude_rad.cos() * s.tilt_rad.sin() * (azimuth_rad - s.azimuth_rad).cos()
-        + altitude_rad.sin() * s.tilt_rad.cos())
+    Ok(
+        altitude_rad.cos() * s.tilt_rad.sin() * (azimuth_rad - s.azimuth_rad).cos()
+            + altitude_rad.sin() * s.tilt_rad.cos(),
+    )
 }
 
 /// Extraterrestrial normal solar irradiance `E_0n = E_sc / R²` in W/m².
@@ -146,7 +148,10 @@ impl Default for ClearSkyDniInput {
 
 fn validate_clear_sky_input(input: &ClearSkyDniInput) -> Result<(f64, f64), String> {
     if !input.altitude_rad.is_finite() {
-        return Err(format!("altitude_rad must be finite, got {}", input.altitude_rad));
+        return Err(format!(
+            "altitude_rad must be finite, got {}",
+            input.altitude_rad
+        ));
     }
     if !input.linke_turbidity.is_finite() || input.linke_turbidity < 1.0 {
         return Err(format!(
@@ -246,9 +251,13 @@ pub fn plane_of_array_direct_irradiance(
     input: PlaneOfArrayIrradianceInput,
 ) -> Result<PlaneOfArrayIrradiance, String> {
     if !input.attenuation.is_finite() || input.attenuation < 0.0 || input.attenuation > 1.0 {
-        return Err(format!("attenuation must be in [0, 1], got {}", input.attenuation));
+        return Err(format!(
+            "attenuation must be in [0, 1], got {}",
+            input.attenuation
+        ));
     }
-    let cos_incidence = surface_cos_incidence(input.altitude_rad, input.azimuth_rad, input.surface)?;
+    let cos_incidence =
+        surface_cos_incidence(input.altitude_rad, input.azimuth_rad, input.surface)?;
     let dni_wm2 = clear_sky_direct_normal_irradiance(ClearSkyDniInput {
         altitude_rad: input.altitude_rad,
         earth_sun_distance_au: input.earth_sun_distance_au,
@@ -327,7 +336,8 @@ pub fn global_tilted_irradiance(
     validate_unit_fraction(input.svf_surface, "svf_surface")?;
     validate_unit_fraction(input.albedo, "albedo")?;
 
-    let cos_incidence = surface_cos_incidence(input.altitude_rad, input.azimuth_rad, input.surface)?;
+    let cos_incidence =
+        surface_cos_incidence(input.altitude_rad, input.azimuth_rad, input.surface)?;
     let cs_input = ClearSkyDniInput {
         altitude_rad: input.altitude_rad,
         earth_sun_distance_au: input.earth_sun_distance_au,
@@ -413,10 +423,7 @@ impl Default for PvSpec {
 
 /// Convert integrated plane-of-array Global Tilted Irradiation (`Wh/m²`) into net AC PV yield (`kWh`)
 /// using NREL PVWatts v5 STC scaling (`1000 W/m²` nominal irradiance) and `system_loss_fraction`.
-pub fn pv_yield_kwh_from_irradiation_wh(
-    gti_wh_per_m2: f64,
-    spec: PvSpec,
-) -> Result<f64, String> {
+pub fn pv_yield_kwh_from_irradiation_wh(gti_wh_per_m2: f64, spec: PvSpec) -> Result<f64, String> {
     if !gti_wh_per_m2.is_finite() || gti_wh_per_m2 < 0.0 {
         return Err(format!(
             "gti_wh_per_m2 must be finite and >= 0, got {gti_wh_per_m2}"
@@ -447,7 +454,14 @@ mod tests {
     #[test]
     fn surface_normals_and_grazing_self_shading() {
         let n_horiz = surface_normal_enu(HORIZONTAL_SURFACE).unwrap();
-        assert_eq!(n_horiz, EnuVector { e: 0.0, n: 0.0, u: 1.0 });
+        assert_eq!(
+            n_horiz,
+            EnuVector {
+                e: 0.0,
+                n: 0.0,
+                u: 1.0
+            }
+        );
 
         let south_wall = SurfaceOrientation {
             tilt_rad: PI / 2.0,
@@ -495,7 +509,10 @@ mod tests {
         })
         .unwrap();
         // At 2000 m, reduced pressure optical air mass raises low-sun DNI substantially (~110+ W/m²).
-        assert!(elev_2000 - sea > 100.0, "expected substantial altitude gain, got {sea} vs {elev_2000}");
+        assert!(
+            elev_2000 - sea > 100.0,
+            "expected substantial altitude gain, got {sea} vs {elev_2000}"
+        );
 
         // High-altitude clean-sky cap: DNI * sin(alt) <= GHI and DNI <= E_0n even at 6500 m, T_L = 1.05.
         let extreme = ClearSkyDniInput {

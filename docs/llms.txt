@@ -1,0 +1,34 @@
+# OpenSun
+
+> Pure-Rust + WebAssembly solar position (NREL SPA), 3D LoD2 building & DEM terrain shadow casting, hemispherical Sky View Factor (SVF), Hay-Davies Global Tilted Irradiance (GTI), NREL PVWatts v5 yield, and parity-verified WebGPU 2D spatial solar heatmaps.
+
+## Root Overview
+
+- [README.md](../README.md): Project pitch, quickstart commands, minimal Rust usage example, and feature highlights.
+- [AGENTS.md](../AGENTS.md): Exact developer/agent commands, stack versions, crate map, and ALWAYS / ASK FIRST / NEVER engineering rules.
+- [CHANGELOG.md](../CHANGELOG.md): Release and milestone history.
+
+## Tutorials
+
+- [Getting Started](tutorials/getting-started.md): Prerequisites, `make setup`, `make check`, `make dev`, and bundled `?scene=` verification URLs.
+- [Runnable Rust Example](../examples/solar_shadow_gti.rs): End-to-end Rust library usage (`cargo run --example solar_shadow_gti`).
+
+## How-To Guides
+
+- [Importing Geodata](guides/importing-geodata.md): Importing WGS84 and ETRS89/WGS84 UTM (`EPSG:25828..=25838`, `32601..=32660`, `32701..=32760`) LoD2 CityJSON, Overture GeoJSON, and Overpass JSON.
+- [Verification & Engineering Workflow](guides/verification-and-workflow.md): Risk-routed verification gates, boundary validation ownership, and error vs data-quality handling.
+- [Troubleshooting](guides/troubleshooting.md): Common build, WASM target, Playwright port, CRS, and WebGPU fallback solutions.
+
+## Reference
+
+- [World Model & Data-Quality Contracts](reference/data-model.md): `Scene`, `BuildingObstacle`, `RoofResult.faces_3d`, `DataQualityResult`, multi-provider conflation, phenology, SVF/GTI/PVWatts, and `SpatialGridResult`.
+- [URL Parameters](reference/url-parameters.md): Query-string permalink specification (`t`, `lat`, `lon`, `zoom`, `scene`).
+- [Third-Party Notices](reference/third-party-notices.md): Audited Cargo + npm SPDX table and `pvlib-python` BSD-3-Clause notice.
+- [Project State](reference/project-state.md): Current verified test baseline, bundle metrics, and known physical assumptions.
+
+## Explanation & ADRs
+
+- [Architecture](explanation/architecture.md): Downward crate DAG, Mermaid data-flow diagram, coordinate frames (WGS84 -> local metric ENU), and determinism rules.
+- [Scientific Validation](explanation/scientific-validation.md): 629-case `pvlib` 0.15.2 SPA benchmark (`<= 0.0005°`), `REF-01..REF-16` analytical benchmarks, and user-facing limitations.
+- [Licensing & Geodata Policy](explanation/licensing.md): Apache-2.0 code licence vs ODbL/Terrarium/CityJSON geodata obligations.
+- [ADR-0001: Current Architecture](adr/0001-current-architecture.md): Rationale for pure-Rust Cargo workspace, `f64` CPU truth, and parity-gated `f32` W3C WebGPU acceleration.

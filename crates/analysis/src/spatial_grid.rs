@@ -163,7 +163,10 @@ where
                 grid: cpu_grid,
                 backend: ComputeBackend::Cpu,
                 gpu_parity: None,
-                gpu_fallback_reason: Some(format!("GPU buffer pack fallback: {}", f.display_text())),
+                gpu_fallback_reason: Some(format!(
+                    "GPU buffer pack fallback: {}",
+                    f.display_text()
+                )),
                 sources: r.loaded.sources.clone(),
                 cpu_elapsed_ms,
                 gpu_elapsed_ms: Some((clock.now_ms() - tg0).max(0.0)),
@@ -202,7 +205,9 @@ where
             // where GPU direct beam differs from CPU scale circumsolar/beam-reflected consistently.
             let center_lat = 0.5 * (r.bbox.south + r.bbox.north);
             let center_elev_m = terrain
-                .and_then(|t| opensun_terrain::sample_elevation(&t.grid, center_lon, center_lat).ok())
+                .and_then(|t| {
+                    opensun_terrain::sample_elevation(&t.grid, center_lon, center_lat).ok()
+                })
                 .unwrap_or(0.0_f64)
                 .max(0.0_f64);
             let tl = r.linke_turbidity.unwrap_or(DEFAULT_LINKE_TURBIDITY);
@@ -466,9 +471,10 @@ mod tests {
             linke_turbidity: Some(3.0),
         };
 
-        let cpu_res =
-            block_on_ready(analyze_spatial_grid::<EmulatorGpuExecutor>(&req, None, &ZeroClock))
-                .unwrap();
+        let cpu_res = block_on_ready(analyze_spatial_grid::<EmulatorGpuExecutor>(
+            &req, None, &ZeroClock,
+        ))
+        .unwrap();
 
         let edge_idx = (0..(cols * rows))
             .filter(|&idx| {

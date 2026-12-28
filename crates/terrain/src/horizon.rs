@@ -263,16 +263,7 @@ mod tests {
                 let mut heights = vec![0.0_f32; (SIZE * SIZE) as usize];
                 for py in 0..SIZE {
                     for px in 0..SIZE {
-                        let p = tile_pixel_to_lon_lat(
-                            Tile {
-                                z: Z,
-                                x: tx,
-                                y: ty,
-                            },
-                            px,
-                            py,
-                            SIZE,
-                        );
+                        let p = tile_pixel_to_lon_lat(Tile { z: Z, x: tx, y: ty }, px, py, SIZE);
                         heights[(py * SIZE + px) as usize] =
                             height_at_east(lon_lat_to_enu(observer, p).e) as f32;
                     }
@@ -315,9 +306,21 @@ mod tests {
 
     #[test]
     fn curvature_drop_has_documented_magnitudes() {
-        assert_close(curvature_drop(1_000.0, DEFAULT_REFRACTION_COEFFICIENT), 0.0683, 4);
-        assert_close(curvature_drop(10_000.0, DEFAULT_REFRACTION_COEFFICIENT), 6.828, 3);
-        assert_close(curvature_drop(50_000.0, DEFAULT_REFRACTION_COEFFICIENT), 170.7, 1);
+        assert_close(
+            curvature_drop(1_000.0, DEFAULT_REFRACTION_COEFFICIENT),
+            0.0683,
+            4,
+        );
+        assert_close(
+            curvature_drop(10_000.0, DEFAULT_REFRACTION_COEFFICIENT),
+            6.828,
+            3,
+        );
+        assert_close(
+            curvature_drop(50_000.0, DEFAULT_REFRACTION_COEFFICIENT),
+            170.7,
+            1,
+        );
         // Uncorrected geometric drop, k = 0.
         assert_close(curvature_drop(10_000.0, 0.0), 7.848, 3);
         assert_close(curvature_drop(50_000.0, 0.0), 196.2, 1);
@@ -375,7 +378,13 @@ mod tests {
     #[test]
     fn ridge_at_1km_blocks_low_sun_and_lets_higher_one_through() {
         let observer = observer_point();
-        let grid = eastward_grid(|e| if (900.0..=1_100.0).contains(&e) { 100.0 } else { 0.0 });
+        let grid = eastward_grid(|e| {
+            if (900.0..=1_100.0).contains(&e) {
+                100.0
+            } else {
+                0.0
+            }
+        });
         let r = march_terrain_horizon(
             &grid,
             &HorizonMarchOptions {
@@ -467,7 +476,10 @@ mod tests {
                 max_distance_metres,
                 ..
             } => {
-                assert_eq!(*marched_metres, Some((r.sample_count as f64) * r.step_metres));
+                assert_eq!(
+                    *marched_metres,
+                    Some((r.sample_count as f64) * r.step_metres)
+                );
                 assert_eq!(*max_distance_metres, Some(3_000.0));
             }
             other => panic!("expected DataLimitation, got {other:?}"),
@@ -562,7 +574,13 @@ mod tests {
     #[test]
     fn does_not_see_terrain_closer_than_one_step() {
         let observer = observer_point();
-        let grid = eastward_grid(|e| if (5.0..=20.0).contains(&e) { 100.0 } else { 0.0 });
+        let grid = eastward_grid(|e| {
+            if (5.0..=20.0).contains(&e) {
+                100.0
+            } else {
+                0.0
+            }
+        });
         let r = march_terrain_horizon(
             &grid,
             &HorizonMarchOptions {

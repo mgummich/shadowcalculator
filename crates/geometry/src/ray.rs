@@ -32,10 +32,7 @@ pub fn ray_vs_segment_2d(origin: Vec2, dir: Vec2, a: Vec2, b: Vec2) -> RaySegmen
     if s < -EPS_LENGTH || s > 1.0 + EPS_LENGTH {
         return RaySegmentHit::Miss;
     }
-    RaySegmentHit::Hit {
-        t: t.max(0.0),
-        s,
-    }
+    RaySegmentHit::Hit { t: t.max(0.0), s }
 }
 
 /// 3D ray against a vertical prism (`base_height..roof_height`).

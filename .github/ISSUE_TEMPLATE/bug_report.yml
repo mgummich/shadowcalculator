@@ -1,0 +1,22 @@
+name: Bug Report
+description: Report a scientific, geometric, provider-parsing, or browser UI defect
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Concise description of the observed defect vs expected physical or UI behaviour.
+    validations:
+      required: true
+  - type: input
+    id: permalink
+    attributes:
+      label: Reproducible URL / Coordinates & UTC Timestamp
+      placeholder: "?t=2026-06-21T11:20:00Z&lat=48.1372&lon=11.5756&zoom=17"
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+    validations:
+      required: true

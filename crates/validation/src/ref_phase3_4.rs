@@ -12,9 +12,7 @@ use opensun_data_model::{
     CrossRef, DataQualityLevel, DataSourceRef, Geometry, HeightMethod, HeightQuality,
     PhenologyWindow, Scene, SceneOrigin, Source, Transmission, VegetationObstacle,
 };
-use opensun_geometry::{
-    LonLatDeg, PrismShadow, Vec2, enu_to_lon_lat, point_in_projected_shadow,
-};
+use opensun_geometry::{LonLatDeg, PrismShadow, Vec2, enu_to_lon_lat, point_in_projected_shadow};
 use opensun_provider_osm::{OsmParseOptions, parse_overpass_candidates};
 use opensun_shadow_cpu::{
     AnnualExposureRequest, AnnualSamplingMode, ExposureRequest, LEAF_OFF_TRANSMISSION, Observer,
@@ -23,10 +21,9 @@ use opensun_shadow_cpu::{
 };
 use opensun_solar::{
     ClearSkyDniInput, DEFAULT_LINKE_TURBIDITY, EnuVector, HORIZONTAL_SURFACE,
-    PlaneOfArrayIrradianceInput, SOLAR_CONSTANT_WM2, SurfaceOrientation, SunPositionInput,
-    clear_sky_direct_normal_irradiance, clear_sky_ghi_ineichen,
-    extraterrestrial_normal_irradiance, get_sun_position, plane_of_array_direct_irradiance,
-    surface_cos_incidence, surface_normal_enu,
+    PlaneOfArrayIrradianceInput, SOLAR_CONSTANT_WM2, SunPositionInput, SurfaceOrientation,
+    clear_sky_direct_normal_irradiance, clear_sky_ghi_ineichen, extraterrestrial_normal_irradiance,
+    get_sun_position, plane_of_array_direct_irradiance, surface_cos_incidence, surface_normal_enu,
 };
 use serde_json::json;
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -102,9 +99,7 @@ fn ref09_oriented_facades_tilted_roof_self_shading_and_horizontal_parity() {
     assert!(v_south.sunny);
     assert_eq!(v_south.occlusion, Occlusion::Clear);
     assert!((v_south.cos_incidence - (30.0 * DEG).cos()).abs() < 1e-12);
-    assert!(
-        (v_south.direct_irradiance_wm2 - v_south.dni_wm2 * (30.0 * DEG).cos()).abs() < 1e-9
-    );
+    assert!((v_south.direct_irradiance_wm2 - v_south.dni_wm2 * (30.0 * DEG).cos()).abs() < 1e-9);
 
     // North facade is self-shaded (`cos_incidence = -cos(30 deg) < 0`) despite zero obstacles.
     let v_north =
@@ -166,7 +161,10 @@ fn ref09_oriented_facades_tilted_roof_self_shading_and_horizontal_parity() {
     let v_west_am =
         point_sun_visibility(&scene, &obs_with(Some(west_facade)), sun_25_east, None).unwrap();
     assert!(!v_west_am.sunny);
-    assert!(matches!(v_west_am.occlusion, Occlusion::SurfaceSelfShaded { .. }));
+    assert!(matches!(
+        v_west_am.occlusion,
+        Occlusion::SurfaceSelfShaded { .. }
+    ));
     assert_eq!(v_west_am.direct_irradiance_wm2, 0.0);
 
     // Afternoon due-West sun (25 deg altitude, azimuth = 3*PI/2): West lit, East self-shaded.
@@ -183,7 +181,10 @@ fn ref09_oriented_facades_tilted_roof_self_shading_and_horizontal_parity() {
     let v_east_pm =
         point_sun_visibility(&scene, &obs_with(Some(east_facade)), sun_25_west, None).unwrap();
     assert!(!v_east_pm.sunny);
-    assert!(matches!(v_east_pm.occlusion, Occlusion::SurfaceSelfShaded { .. }));
+    assert!(matches!(
+        v_east_pm.occlusion,
+        Occlusion::SurfaceSelfShaded { .. }
+    ));
 
     // 60 deg tilted south roof is exactly normal (`cos_incidence == 1.0`) to a 30 deg south sun.
     let roof_60_south = SurfaceOrientation {
@@ -334,8 +335,7 @@ fn ref10_clear_sky_ineichen_perez_dni_poa_orbit_monotonicity_and_daily_irradiati
         assert!((shaded_vis.attenuation - tau).abs() < 1e-12);
         assert!((shaded_vis.dni_wm2 - clear_vis.dni_wm2).abs() < 1e-12);
         assert!(
-            (shaded_vis.direct_irradiance_wm2 - tau * clear_vis.direct_irradiance_wm2).abs()
-                < 1e-9
+            (shaded_vis.direct_irradiance_wm2 - tau * clear_vis.direct_irradiance_wm2).abs() < 1e-9
         );
     }
 
@@ -469,13 +469,8 @@ fn ref10_clear_sky_ineichen_perez_dni_poa_orbit_monotonicity_and_daily_irradiati
     assert_eq!(polar_night.peak_direct_irradiance_wm2, 0.0);
 
     // Polar summer solstice via `analyze_point` (`69.65° N`, 5 min default interval -> 288 midpoints == 24.0 h exact).
-    let polar_loaded = import_provider_json(
-        r#"{"elements":[]}"#,
-        polar_origin,
-        None,
-        &ZeroClock,
-    )
-    .unwrap();
+    let polar_loaded =
+        import_provider_json(r#"{"elements":[]}"#, polar_origin, None, &ZeroClock).unwrap();
     let polar_day_pt = analyze_point(
         &PointAnalysisRequest {
             loaded: &polar_loaded,
@@ -524,7 +519,11 @@ fn ref10_clear_sky_ineichen_perez_dni_poa_orbit_monotonicity_and_daily_irradiati
     .unwrap();
     assert_eq!(
         polar_day_15m.exposure.direct_sun_hours,
-        polar_ann.annual.cardinal_days.summer_solstice.direct_sun_hours
+        polar_ann
+            .annual
+            .cardinal_days
+            .summer_solstice
+            .direct_sun_hours
     );
     assert!(
         (polar_day_15m.exposure.direct_irradiation_wh_per_m2
@@ -682,9 +681,7 @@ fn ref11_deciduous_phenology_nh_sh_empty_window_and_angle_only_fallback() {
         buildings: Vec::new(),
         vegetation: vec![VegetationObstacle {
             id: "sh-elm".to_string(),
-            geometry: Geometry::Polygon(vec![enu_rect_ring_deg(
-                sh_origin, -30.0, 30.0, 1.0, 30.0,
-            )]),
+            geometry: Geometry::Polygon(vec![enu_rect_ring_deg(sh_origin, -30.0, 30.0, 1.0, 30.0)]),
             base_height: 0.0,
             top_height: 35.0,
             transmission: Transmission { direct: 0.05 },
@@ -879,7 +876,8 @@ fn ref12_shadow_visibility_duality_across_24_azimuths_and_4_altitudes() {
 
                     let hit_building = matches!(vis.occlusion, Occlusion::Building { .. });
                     assert_eq!(
-                        in_shadow, hit_building,
+                        in_shadow,
+                        hit_building,
                         "shadow-visibility duality violated at az={}°, alt={}°, pt=({e}, {n}): shadow={in_shadow}, vis={:?}",
                         az_step * 15,
                         alt_deg,
@@ -1235,16 +1233,18 @@ fn ref12_import_provider_json_upgrades_8m_fallback_osm_with_overture_and_cityjso
     assert_eq!(b_cj.height_quality, HeightQuality::Surveyed);
 
     // 4. Reverse import order (`Overture -> OSM` and `CityJSON -> OSM`) yields identical conflated buildings & metrics.
-    let ov_loaded =
-        import_provider_json(&overture_json, fallback_origin, None, &clock).expect("import Overture");
-    let rev_overture =
-        import_provider_json(&osm_json, fallback_origin, Some(&ov_loaded), &clock)
-            .expect("import OSM onto Overture");
-    assert_eq!(merged_overture.scene.buildings, rev_overture.scene.buildings);
+    let ov_loaded = import_provider_json(&overture_json, fallback_origin, None, &clock)
+        .expect("import Overture");
+    let rev_overture = import_provider_json(&osm_json, fallback_origin, Some(&ov_loaded), &clock)
+        .expect("import OSM onto Overture");
+    assert_eq!(
+        merged_overture.scene.buildings,
+        rev_overture.scene.buildings
+    );
     assert_eq!(merged_overture.metrics, rev_overture.metrics);
 
-    let cj_loaded =
-        import_provider_json(&cityjson_text, fallback_origin, None, &clock).expect("import CityJSON");
+    let cj_loaded = import_provider_json(&cityjson_text, fallback_origin, None, &clock)
+        .expect("import CityJSON");
     let rev_cj = import_provider_json(&osm_json, fallback_origin, Some(&cj_loaded), &clock)
         .expect("import OSM onto CityJSON");
     assert_eq!(merged_cj.scene.buildings, rev_cj.scene.buildings);

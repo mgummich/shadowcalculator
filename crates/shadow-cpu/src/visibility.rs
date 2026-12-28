@@ -297,7 +297,10 @@ pub(crate) fn visibility_sample_only(
             .iter()
             .any(|prism| matches!(ray_vs_prism(origin, dir, prism), RayHit::Hit { .. }));
         let hit_roof = b.roof_mesh.as_ref().is_some_and(|(mesh, eaves_u)| {
-            matches!(ray_vs_roof_mesh(origin, dir, mesh, *eaves_u), RayHit::Hit { .. })
+            matches!(
+                ray_vs_roof_mesh(origin, dir, mesh, *eaves_u),
+                RayHit::Hit { .. }
+            )
         });
         if hit_prism || hit_roof {
             return finish(
@@ -608,7 +611,12 @@ mod tests {
         let canopy_scene = |id: &str, direct: f64| Scene {
             origin: ORIGIN,
             buildings: vec![],
-            vegetation: vec![canopy_obstacle(id, direct, rect(-20.0, 20.0, -20.0, -1.0), None)],
+            vegetation: vec![canopy_obstacle(
+                id,
+                direct,
+                rect(-20.0, 20.0, -20.0, -1.0),
+                None,
+            )],
             terrain: None,
         };
 
@@ -654,8 +662,8 @@ mod tests {
         let n = f64::from(1_u32 << ZOOM);
         let x0 = (((ORIGIN.lon + 180.0) / 360.0) * n).floor() as i64;
         let lat_rad = ORIGIN.lat * DEG;
-        let y0 = (((1.0 - (lat_rad.tan() + 1.0 / lat_rad.cos()).ln() / PI) / 2.0) * n).floor()
-            as i64;
+        let y0 =
+            (((1.0 - (lat_rad.tan() + 1.0 / lat_rad.cos()).ln() / PI) / 2.0) * n).floor() as i64;
 
         let mut tiles = BTreeMap::new();
         for dy in -1..=1 {
@@ -772,8 +780,13 @@ mod tests {
             },
             ..terrain.clone()
         };
-        let err = point_sun_visibility(&empty, &observer, When::Angles(sun_45_south()), Some(&holed))
-            .unwrap_err();
+        let err = point_sun_visibility(
+            &empty,
+            &observer,
+            When::Angles(sun_45_south()),
+            Some(&holed),
+        )
+        .unwrap_err();
         assert_eq!(err.kind_str(), "data-limitation");
 
         // Missing-DEM limitation when no terrain is supplied.
@@ -996,13 +1009,9 @@ mod tests {
         }));
 
         // Explicit angles carry no calendar date -> falls back to leaf-on transmission with explicit caveat.
-        let angle_fallback = point_sun_visibility(
-            &nh_scene,
-            &nh_obs,
-            When::Angles(sun_45_south()),
-            None,
-        )
-        .expect("angles ok");
+        let angle_fallback =
+            point_sun_visibility(&nh_scene, &nh_obs, When::Angles(sun_45_south()), None)
+                .expect("angles ok");
         assert!((angle_fallback.attenuation - 0.15).abs() < 1e-12);
         assert!(angle_fallback.limitations.iter().any(|l| {
             l.detail()
@@ -1134,7 +1143,9 @@ mod tests {
         assert!(v_south.sunny);
         assert_eq!(v_south.occlusion, Occlusion::Clear);
         assert!((v_south.cos_incidence - (30.0 * DEG).cos()).abs() < 1e-12);
-        assert!((v_south.direct_irradiance_wm2 - v_south.dni_wm2 * (30.0 * DEG).cos()).abs() < 1e-9);
+        assert!(
+            (v_south.direct_irradiance_wm2 - v_south.dni_wm2 * (30.0 * DEG).cos()).abs() < 1e-9
+        );
 
         // Higher Linke turbidity lowers clear-sky DNI.
         let hazy_wall = Observer {
@@ -1263,8 +1274,18 @@ mod tests {
             r.push(r[0].clone());
             r
         };
-        let south_slope = ring_3d(&[(-5.0, -5.0, 3.0), (5.0, -5.0, 3.0), (5.0, 0.0, 9.0), (-5.0, 0.0, 9.0)]);
-        let north_slope = ring_3d(&[(5.0, 5.0, 3.0), (-5.0, 5.0, 3.0), (-5.0, 0.0, 9.0), (5.0, 0.0, 9.0)]);
+        let south_slope = ring_3d(&[
+            (-5.0, -5.0, 3.0),
+            (5.0, -5.0, 3.0),
+            (5.0, 0.0, 9.0),
+            (-5.0, 0.0, 9.0),
+        ]);
+        let north_slope = ring_3d(&[
+            (5.0, 5.0, 3.0),
+            (-5.0, 5.0, 3.0),
+            (-5.0, 0.0, 9.0),
+            (5.0, 0.0, 9.0),
+        ]);
 
         let mut gabled_scene = cube_scene();
         gabled_scene.buildings[0].id = "gabled".to_string();

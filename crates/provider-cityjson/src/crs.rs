@@ -84,16 +84,13 @@ const fn tm_series(a: f64, f: f64) -> TmSeries {
     ];
 
     let beta = [
-        (1.0 / 2.0) * n
-            - (2.0 / 3.0) * n2
-            + (37.0 / 96.0) * n3
+        (1.0 / 2.0) * n - (2.0 / 3.0) * n2 + (37.0 / 96.0) * n3
             - (1.0 / 360.0) * n4
             - (81.0 / 512.0) * n5
             + (96199.0 / 604800.0) * n6,
         (1.0 / 48.0) * n2 + (1.0 / 15.0) * n3 - (437.0 / 1440.0) * n4 + (46.0 / 105.0) * n5
             - (1118711.0 / 3870720.0) * n6,
-        (17.0 / 480.0) * n3 - (37.0 / 840.0) * n4 - (209.0 / 4480.0) * n5
-            + (5569.0 / 90720.0) * n6,
+        (17.0 / 480.0) * n3 - (37.0 / 840.0) * n4 - (209.0 / 4480.0) * n5 + (5569.0 / 90720.0) * n6,
         (4397.0 / 161280.0) * n4 - (11.0 / 504.0) * n5 - (830251.0 / 7257600.0) * n6,
         (4583.0 / 161280.0) * n5 - (108847.0 / 3991680.0) * n6,
         (20648693.0 / 638668800.0) * n6,
@@ -270,7 +267,13 @@ fn conformal_tan(tau: f64, e: f64) -> f64 {
     tau * 1.0_f64.hypot(sigma) - sigma * 1.0_f64.hypot(tau)
 }
 
-fn forward_tm(lon_deg: f64, lat_deg: f64, series: &TmSeries, zone: u8, false_northing: f64) -> (f64, f64) {
+fn forward_tm(
+    lon_deg: f64,
+    lat_deg: f64,
+    series: &TmSeries,
+    zone: u8,
+    false_northing: f64,
+) -> (f64, f64) {
     let lon0_deg = f64::from(zone) * 6.0 - 183.0;
     let mut dlon_deg = lon_deg - lon0_deg;
     if dlon_deg > 180.0 {
@@ -310,7 +313,13 @@ fn forward_tm(lon_deg: f64, lat_deg: f64, series: &TmSeries, zone: u8, false_nor
     (easting, northing)
 }
 
-fn inverse_tm(easting: f64, northing: f64, series: &TmSeries, zone: u8, false_northing: f64) -> (f64, f64) {
+fn inverse_tm(
+    easting: f64,
+    northing: f64,
+    series: &TmSeries,
+    zone: u8,
+    false_northing: f64,
+) -> (f64, f64) {
     let xi = (northing - false_northing) / series.k0_a;
     let eta = (easting - FALSE_EASTING_M) / series.k0_a;
 
@@ -409,7 +418,14 @@ mod tests {
     /// Independent reference Transverse Mercator forward projection using 16-point Gauss-Legendre
     /// quadrature of the exact meridian arc integral M(phi) + Snyder (1987, USGS PP 1395, Eq. 8-9/8-10)
     /// series expansion in `A = dlon * cos(phi)` (completely independent of Krüger n/alpha/beta/chi).
-    fn snyder_reference_utm(lon_deg: f64, lat_deg: f64, a: f64, f: f64, zone: u8, north: bool) -> (f64, f64) {
+    fn snyder_reference_utm(
+        lon_deg: f64,
+        lat_deg: f64,
+        a: f64,
+        f: f64,
+        zone: u8,
+        north: bool,
+    ) -> (f64, f64) {
         let e2 = f * (2.0 - f);
         let ep2 = e2 / (1.0 - e2);
         let phi = lat_deg.to_radians();
@@ -489,7 +505,10 @@ mod tests {
 
     #[test]
     fn parse_reference_system_variants_and_rejections() {
-        assert_eq!(parse_reference_system(None).unwrap(), CrsSpec::GeographicWgs84);
+        assert_eq!(
+            parse_reference_system(None).unwrap(),
+            CrsSpec::GeographicWgs84
+        );
         assert_eq!(
             parse_reference_system(Some(&Value::Null)).unwrap(),
             CrsSpec::GeographicWgs84
@@ -673,14 +692,16 @@ mod tests {
             zone: 32,
         };
         let (m_e, m_n) = lon_lat_to_utm(11.5756, 48.1372, munich_crs).unwrap();
-        let (m_ref_e, m_ref_n) =
-            snyder_reference_utm(11.5756, 48.1372, GRS80_A, GRS80_F, 32, true);
+        let (m_ref_e, m_ref_n) = snyder_reference_utm(11.5756, 48.1372, GRS80_A, GRS80_F, 32, true);
         assert!(
             (m_e - m_ref_e).hypot(m_n - m_ref_n) < 1e-3,
             "Munich Kruger=({m_e}, {m_n}) vs Snyder=({m_ref_e}, {m_ref_n})"
         );
         assert!((m_e - 691_611.215_5).abs() < 0.01, "Munich easting={m_e}");
-        assert!((m_n - 5_334_758.052_7).abs() < 0.01, "Munich northing={m_n}");
+        assert!(
+            (m_n - 5_334_758.052_7).abs() < 0.01,
+            "Munich northing={m_n}"
+        );
         let (m_lon, m_lat) = utm_to_lon_lat(m_e, m_n, munich_crs).unwrap();
         assert!((m_lon - 11.5756).abs() < 1e-11);
         assert!((m_lat - 48.1372).abs() < 1e-11);
@@ -691,8 +712,7 @@ mod tests {
             zone: 33,
         };
         let (b_e, b_n) = lon_lat_to_utm(13.3777, 52.5163, berlin_crs).unwrap();
-        let (b_ref_e, b_ref_n) =
-            snyder_reference_utm(13.3777, 52.5163, GRS80_A, GRS80_F, 33, true);
+        let (b_ref_e, b_ref_n) = snyder_reference_utm(13.3777, 52.5163, GRS80_A, GRS80_F, 33, true);
         assert!(
             (b_e - b_ref_e).hypot(b_n - b_ref_n) < 1e-3,
             "Berlin Kruger=({b_e}, {b_n}) vs Snyder=({b_ref_e}, {b_ref_n})"

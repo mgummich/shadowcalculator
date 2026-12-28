@@ -263,7 +263,10 @@ mod tests {
         };
         gpu_ns_edge.direct_sun_hours[2 * cols + 2] += 0.50;
         let rep_ns = validate_gpu_parity(&cpu_sh, &cpu_wh, &gpu_ns_edge, cols, 0.25, None).unwrap();
-        assert!(rep_ns.passed, "expected N-S step edge to be recognized: {rep_ns:?}");
+        assert!(
+            rep_ns.passed,
+            "expected N-S step edge to be recognized: {rep_ns:?}"
+        );
 
         // Opposite-border test: row 0 ends at col=4 with 10.0 h, while row 1 starts at col=0 with 1.0 h
         // AND all neighbors of (row=1, col=0) in 2D ((row=0,col=0), (row=2,col=0), (row=1,col=1)) are ALSO 1.0 h!
@@ -279,9 +282,15 @@ mod tests {
             direct_irradiation_wh_per_m2: cpu_no_wrap_wh.iter().map(|&v| v as f32).collect(),
         };
         gpu_wrap_bug.direct_sun_hours[cols] += 0.50; // (row=1, col=0): 2D neighbors are all 1.0 h!
-        let rep_wrap =
-            validate_gpu_parity(&cpu_no_wrap, &cpu_no_wrap_wh, &gpu_wrap_bug, cols, 0.25, None)
-                .unwrap();
+        let rep_wrap = validate_gpu_parity(
+            &cpu_no_wrap,
+            &cpu_no_wrap_wh,
+            &gpu_wrap_bug,
+            cols,
+            0.25,
+            None,
+        )
+        .unwrap();
         assert!(
             !rep_wrap.passed,
             "row-start cell must not wrap across opposite geographic border: {rep_wrap:?}"

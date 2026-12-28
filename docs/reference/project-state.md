@@ -14,16 +14,17 @@ Phases 1–7 complete in 100% pure Rust + WebAssembly (`Cargo.toml`, 13 crates u
 | P5-DEM-DRAPE | VERIFIED | builder (`a01592b2`) | `crates/shadow-cpu/src/shadows.rs` | `ProjectedShadowsOptions.drape_on_terrain`, `<= 25 m` edge subdivision + 24-step ray-vs-DEM bisection (`< 1e-4 m`), analytic upslope `8.00 m` & downslope `13.333 m` verified (`REF-14`) |
 | P6-SVF-GTI-PV | VERIFIED | integrator + builder (`a01592b2`) | `crates/solar/src/irradiance.rs`, `crates/shadow-cpu/src/{svf,visibility,exposure,annual}.rs` | Hemispherical `sky_view_factor` (exact $\sin^2\alpha$ band weights), clear-sky `DHI`, Hay-Davies (1980) anisotropic `GTI` (`GTI == GHI` horizontal closure), NREL PVWatts v5 `kWh/kWp` yield (`REF-15`) |
 | P7-GRID-GPU | VERIFIED | integrator + builders (`a01592b2`, `08b358ad`) | `crates/shadow-cpu/src/grid.rs`, `crates/shadow-gpu/src/{pack,wgsl,emulate,parity,lib}.rs`, `crates/analysis/src/spatial_grid.rs` | 2D `spatial_exposure_grid` (`<= 4096` cells), `SPATIAL_GRID_WGSL` (`@workgroup_size(64)`, 2 uniform + 8 storage buffers), `emulate_wgsl_f32`, `validate_gpu_parity` + automatic CPU fallback (`REF-16`) |
-| P5-7-WEB-E2E | VERIFIED | integrator | `crates/opensun-web/src/{app,bridge,diagnostics,map_geojson}.rs`, `static/maplibre-bridge.js`, `e2e/phase5-phase7.spec.ts` | 3D roof inspector status, SVF/GTI/PV readout, accessible `10x10` spatial heatmap overlay (colour tier + `"Xh"` text label), WebGPU browser bridge + CPU fallback, 34 Playwright E2E scenarios |
-| P5-7-CRITIC | VERIFIED | critic (`528ab5d6`) | `crates/*`, `e2e/*`, `docs/*` | Round 1 surfaced 6 defects (all fixed + regression-tested); Round 2 `PASS` (`0` defects) |
+| P5-7-WEB-E2E | VERIFIED | integrator | `crates/opensun-web/src/{app,bridge,diagnostics,map_geojson}.rs`, `static/maplibre-bridge.js`, `tests/e2e/phase5-phase7.spec.ts` | 3D roof inspector status, SVF/GTI/PV readout, accessible `10x10` spatial heatmap overlay (colour tier + `"Xh"` text label), WebGPU browser bridge + CPU fallback, 34 Playwright E2E scenarios |
+| P5-7-CRITIC | VERIFIED | critic (`528ab5d6`) | `crates/*`, `tests/e2e/*`, `docs/*` | Round 1 surfaced 6 defects (all fixed + regression-tested); Round 2 `PASS` (`0` defects) |
+| OSS-BLUEPRINT | VERIFIED | integrator | `Makefile`, `.github/*`, `src/lib.rs`, `examples/*`, `tests/*`, `docs/*` | Standardized `Makefile` interface, Diátaxis `docs/` + `adr/` + `llms.txt`, root `opensun` library façade, runnable `examples/solar_shadow_gti.rs`, black-box `tests/`, and CI doc-rot guardrails |
 
 ## Baseline & Verification
 
-- `cargo xtask check-architecture`: PASS (13 crates DAG, no platform/random crates or `HashMap`/`HashSet`/clock reads in core, no `e2e` internal imports).
-- `cargo xtask check-licenses`: PASS (28 Cargo crates + 32 npm packages audited against SPDX allowlist, 0 copyleft/unknown, exact `THIRD_PARTY_NOTICES.md` match).
+- `cargo xtask check-architecture`: PASS (root `opensun` façade + 13 `crates/*` DAG, no platform/random crates or `HashMap`/`HashSet`/clock reads in core, no `tests/e2e` internal imports).
+- `cargo xtask check-licenses`: PASS (Cargo crates + npm packages audited against SPDX allowlist, 0 copyleft/unknown, exact `docs/reference/third-party-notices.md` match).
 - `cargo clippy --workspace --all-targets -- -D warnings` + `cargo clippy --package opensun-web --target wasm32-unknown-unknown -- -D warnings`: 0 warnings.
-- `cargo test --workspace`: 201 Rust unit & scientific validation tests pass, 0 failures.
-- `npm run test:e2e`: 34 headless Chromium Playwright scenarios (`e2e/{scenarios,verify-scenes,failures,accessibility,interactions,quality,phase3-phase4,phase5-phase7}.spec.ts`).
+- `cargo test --workspace`: All Rust unit, scientific validation, doctest, example, and integration tests pass, 0 failures.
+- `npm run test:e2e`: 34 headless Chromium Playwright scenarios (`tests/e2e/{scenarios,verify-scenes,failures,accessibility,interactions,quality,phase3-phase4,phase5-phase7}.spec.ts`).
 
 ## Scientific Validation
 

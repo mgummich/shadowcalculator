@@ -12,7 +12,9 @@ pub fn serve_static(dir: &Path, port: u16) -> Result<(), String> {
     let listener = TcpListener::bind(&addr).map_err(|e| format!("bind {addr}: {e}"))?;
     println!("OpenSun static server listening on http://{addr}");
 
-    let root = dir.canonicalize().map_err(|e| format!("canonicalize {}: {e}", dir.display()))?;
+    let root = dir
+        .canonicalize()
+        .map_err(|e| format!("canonicalize {}: {e}", dir.display()))?;
     for stream in listener.incoming().flatten() {
         let root_clone = root.clone();
         thread::spawn(move || {
@@ -41,16 +43,37 @@ fn handle_client(mut stream: TcpStream, root: &Path) -> std::io::Result<()> {
     let raw_target = parts.next().unwrap_or("/");
 
     if method != "GET" && method != "HEAD" {
-        return write_response(&mut stream, "405 Method Not Allowed", "text/plain", b"Method Not Allowed", method == "HEAD");
+        return write_response(
+            &mut stream,
+            "405 Method Not Allowed",
+            "text/plain",
+            b"Method Not Allowed",
+            method == "HEAD",
+        );
     }
 
     let path_part = raw_target.split('?').next().unwrap_or("/");
     let trimmed = path_part.trim_start_matches('/');
-    let rel = if trimmed.is_empty() { "index.html" } else { trimmed };
+    let rel = if trimmed.is_empty() {
+        "index.html"
+    } else {
+        trimmed
+    };
 
     let rel_path = Path::new(rel);
-    if rel_path.components().any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_))) {
-        return write_response(&mut stream, "403 Forbidden", "text/plain", b"Forbidden", method == "HEAD");
+    if rel_path.components().any(|c| {
+        matches!(
+            c,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
+        return write_response(
+            &mut stream,
+            "403 Forbidden",
+            "text/plain",
+            b"Forbidden",
+            method == "HEAD",
+        );
     }
 
     let mut candidate: PathBuf = root.join(rel_path);
@@ -59,7 +82,13 @@ fn handle_client(mut stream: TcpStream, root: &Path) -> std::io::Result<()> {
     }
 
     if !candidate.is_file() {
-        return write_response(&mut stream, "404 Not Found", "text/plain", b"Not Found", method == "HEAD");
+        return write_response(
+            &mut stream,
+            "404 Not Found",
+            "text/plain",
+            b"Not Found",
+            method == "HEAD",
+        );
     }
 
     let bytes = fs::read(&candidate)?;

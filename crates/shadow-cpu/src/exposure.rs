@@ -84,12 +84,13 @@ impl LimitationCollector {
             let delta = usize::from(is_grid_sample);
             self.terrain_truncation = Some(match self.terrain_truncation {
                 None => (marched, max_dist, delta),
-                Some((prev_min, prev_max, count)) => (prev_min.min(marched), prev_max, count + delta),
+                Some((prev_min, prev_max, count)) => {
+                    (prev_min.min(marched), prev_max, count + delta)
+                }
             });
             return;
         }
-        self.items
-            .insert((f.kind_str(), f.detail().to_string()), f);
+        self.items.insert((f.kind_str(), f.detail().to_string()), f);
     }
 
     pub fn record_all(&mut self, failures: impl IntoIterator<Item = Failure>) {
@@ -294,14 +295,8 @@ pub fn point_exposure_in_window(
     )?;
     collector.record_instant_all(now_visibility.limitations);
 
-    let next_sun_transition = sunny_intervals
-        .iter()
-        .map(|i| i.start)
-        .find(|&t| t > now);
-    let next_shade_transition = sunny_intervals
-        .iter()
-        .map(|i| i.end)
-        .find(|&t| t > now);
+    let next_sun_transition = sunny_intervals.iter().map(|i| i.start).find(|&t| t > now);
+    let next_shade_transition = sunny_intervals.iter().map(|i| i.end).find(|&t| t > now);
 
     let direct_irradiation_wh_per_m2 = sum_irradiance_wm2 * dt_hours;
     let diffuse_irradiation_wh_per_m2 = sum_diffuse_wm2 * dt_hours;

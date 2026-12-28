@@ -67,7 +67,12 @@ fn is_non_finite_f32(x: f32) -> bool {
 fn vec4_f32(slice: &[f32], idx: u32) -> [f32; 4] {
     let base = (idx as usize) * 4;
     if base + 4 <= slice.len() {
-        [slice[base], slice[base + 1], slice[base + 2], slice[base + 3]]
+        [
+            slice[base],
+            slice[base + 1],
+            slice[base + 2],
+            slice[base + 3],
+        ]
     } else {
         [0.0; 4]
     }
@@ -77,7 +82,12 @@ fn vec4_f32(slice: &[f32], idx: u32) -> [f32; 4] {
 fn vec4_u32(slice: &[u32], idx: u32) -> [u32; 4] {
     let base = (idx as usize) * 4;
     if base + 4 <= slice.len() {
-        [slice[base], slice[base + 1], slice[base + 2], slice[base + 3]]
+        [
+            slice[base],
+            slice[base + 1],
+            slice[base + 2],
+            slice[base + 3],
+        ]
     } else {
         [0; 4]
     }
@@ -403,7 +413,12 @@ fn ray_vs_prism_hit(
     false
 }
 
-fn ray_vs_triangle_hit(roof_tris_f32: &[f32], origin: [f32; 3], dir: [f32; 3], tri_idx: u32) -> bool {
+fn ray_vs_triangle_hit(
+    roof_tris_f32: &[f32],
+    origin: [f32; 3],
+    dir: [f32; 3],
+    tri_idx: u32,
+) -> bool {
     let base = tri_idx * 3;
     let va = vec4_f32(roof_tris_f32, base);
     let vb = vec4_f32(roof_tris_f32, base + 1);

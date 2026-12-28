@@ -11,9 +11,7 @@ pub use pack::{
     GpuGridBuffers, GpuPackRequest, HEADER_FLAG_TERRAIN_REFRACTION, LEAF_OFF_TRANSMISSION,
     MAX_RESAMPLED_DEM_DIM, SUNNY_TRANSMISSION_THRESHOLD_F32, pack_spatial_grid_buffers,
 };
-pub use parity::{
-    ComputeBackend, GpuParityReport, GpuParityTolerance, validate_gpu_parity,
-};
+pub use parity::{ComputeBackend, GpuParityReport, GpuParityTolerance, validate_gpu_parity};
 pub use wgsl::{
     BINDING_COUNT, GpuBindingDescriptor, GpuBindingKind, MAX_BINDING_INDEX, SPATIAL_GRID_BINDINGS,
     SPATIAL_GRID_WGSL, WORKGROUP_SIZE, workgroup_count_1d,
@@ -425,7 +423,8 @@ mod tests {
 
         // 2. 45 deg due-West sun (az = 3π/2): East vertical gable curtain at e = +5 casts a
         //    triangular shadow apex to e = 5 + 9 = 14.0 m along n = 0, while flank (e = 11.5, n = 3.5) is LIT!
-        let origin_west = solve_observer_for_sun_angles(t_ms, FRAC_PI_4, 3.0 * FRAC_PI_2, 47.0, 0.0);
+        let origin_west =
+            solve_observer_for_sun_angles(t_ms, FRAC_PI_4, 3.0 * FRAC_PI_2, 47.0, 0.0);
         let scene_west = build_gabled_scene(origin_west);
         let (s2, w2, n2, e2) = grid_bbox_from_enu(origin_west, 8.0, -5.0, 16.0, 5.0);
         // 8 cols (e centers 8.5, 9.5, 10.5, 11.5, 12.5, 13.5, 14.5, 15.5) x 10 rows (n centers -4.5..+4.5)
@@ -651,12 +650,8 @@ mod tests {
                     let mut heights = vec![0.0_f32; (SIZE * SIZE) as usize];
                     for py in 0..SIZE {
                         for px in 0..SIZE {
-                            let ll = tile_pixel_to_lon_lat(
-                                Tile { z: Z, x: tx, y: ty },
-                                px,
-                                py,
-                                SIZE,
-                            );
+                            let ll =
+                                tile_pixel_to_lon_lat(Tile { z: Z, x: tx, y: ty }, px, py, SIZE);
                             let enu = lon_lat_to_enu(origin, ll);
                             heights[(py * SIZE + px) as usize] =
                                 if (-1_150.0..=-850.0).contains(&enu.n) {
@@ -695,8 +690,7 @@ mod tests {
             vegetation: vec![],
             terrain: None,
         };
-        let (s_low, w_low, n_low, e_low) =
-            grid_bbox_from_enu(origin_low, -40.0, -40.0, 40.0, 40.0);
+        let (s_low, w_low, n_low, e_low) = grid_bbox_from_enu(origin_low, -40.0, -40.0, 40.0, 40.0);
         let buf_low = pack_spatial_grid_buffers(&GpuPackRequest {
             scene: &scene_low,
             terrain: Some(&dem_low),
@@ -740,8 +734,7 @@ mod tests {
             vegetation: vec![],
             terrain: None,
         };
-        let (s_hi, w_hi, n_hi, e_hi) =
-            grid_bbox_from_enu(origin_high, -40.0, -40.0, 40.0, 40.0);
+        let (s_hi, w_hi, n_hi, e_hi) = grid_bbox_from_enu(origin_high, -40.0, -40.0, 40.0, 40.0);
         let buf_high = pack_spatial_grid_buffers(&GpuPackRequest {
             scene: &scene_high,
             terrain: Some(&dem_high),
@@ -771,13 +764,17 @@ mod tests {
             .iter()
             .zip(&out_high.direct_irradiation_wh_per_m2)
         {
-            assert!((sh - 1.0).abs() < 1e-6, "15 deg sun must clear ~10 deg ridge");
+            assert!(
+                (sh - 1.0).abs() < 1e-6,
+                "15 deg sun must clear ~10 deg ridge"
+            );
             assert!(wh.is_finite() && wh > 150.0);
         }
     }
 
     #[test]
-    fn parity_validator_passes_vs_f64_reference_and_rejects_perturbed_nan_or_truncated_gpu_output() {
+    fn parity_validator_passes_vs_f64_reference_and_rejects_perturbed_nan_or_truncated_gpu_output()
+    {
         let origin = LonLatDeg {
             lon: 7.8421,
             lat: 47.999,
@@ -906,7 +903,8 @@ mod tests {
                             n: pos.direction_enu.n,
                             u: pos.direction_enu.u,
                         };
-                        let att = if matches!(ray_vs_prism(obs, dir, &b_prism), RayHit::Hit { .. }) {
+                        let att = if matches!(ray_vs_prism(obs, dir, &b_prism), RayHit::Hit { .. })
+                        {
                             0.0
                         } else if matches!(ray_vs_prism(obs, dir, &v_prism), RayHit::Hit { .. }) {
                             0.35
@@ -948,9 +946,15 @@ mod tests {
         // 2. Perturbed GPU output (interior bias) cleanly reports `passed == false`.
         let mut perturbed = gpu.clone();
         perturbed.direct_sun_hours[0] += 1.5;
-        let rep_sh =
-            validate_gpu_parity(&cpu_sun_hours, &cpu_direct_wh, &perturbed, cols, dt_hours, None)
-                .unwrap();
+        let rep_sh = validate_gpu_parity(
+            &cpu_sun_hours,
+            &cpu_direct_wh,
+            &perturbed,
+            cols,
+            dt_hours,
+            None,
+        )
+        .unwrap();
         assert!(!rep_sh.passed);
 
         let mut perturbed_wh = gpu.clone();
@@ -971,9 +975,15 @@ mod tests {
         // 3. NaN in GPU output returns structured `Failure::MalformedInput`.
         let mut nan_gpu = gpu.clone();
         nan_gpu.direct_irradiation_wh_per_m2[5] = f32::NAN;
-        let nan_err =
-            validate_gpu_parity(&cpu_sun_hours, &cpu_direct_wh, &nan_gpu, cols, dt_hours, None)
-                .unwrap_err();
+        let nan_err = validate_gpu_parity(
+            &cpu_sun_hours,
+            &cpu_direct_wh,
+            &nan_gpu,
+            cols,
+            dt_hours,
+            None,
+        )
+        .unwrap_err();
         assert_eq!(nan_err.kind_str(), "malformed-input");
 
         // 4. Truncated GPU output returns structured `Failure::MalformedInput`.
@@ -996,7 +1006,10 @@ mod tests {
 
     #[test]
     fn empty_night_scene_packs_non_empty_dummy_buffers_and_is_deterministic() {
-        let origin = LonLatDeg { lon: 0.0, lat: 48.0 };
+        let origin = LonLatDeg {
+            lon: 0.0,
+            lat: 48.0,
+        };
         let scene = Scene {
             origin: SceneOrigin {
                 lon: origin.lon,
@@ -1110,10 +1123,21 @@ mod tests {
         assert_eq!(south_buf.ray_count, 1);
         let south_out = emulate_wgsl_f32(&south_buf);
         assert_eq!(south_out.direct_sun_hours, vec![1.0; 4]);
-        assert!(south_out.direct_irradiation_wh_per_m2.iter().all(|&w| w > 400.0));
+        assert!(
+            south_out
+                .direct_irradiation_wh_per_m2
+                .iter()
+                .all(|&w| w > 400.0)
+        );
 
         // Malformed request checks.
-        assert!(pack_spatial_grid_buffers(&GpuPackRequest { cols: 0, ..base_req }).is_err());
+        assert!(
+            pack_spatial_grid_buffers(&GpuPackRequest {
+                cols: 0,
+                ..base_req
+            })
+            .is_err()
+        );
         assert!(
             pack_spatial_grid_buffers(&GpuPackRequest {
                 south: north + 0.01,
@@ -1182,7 +1206,8 @@ mod tests {
         );
 
         // Degenerate 3-point `[A, B, A]` 3D roof ring produces 0 spurious roof/gable triangles (matching CPU).
-        let mut deg_roof_bldg = make_box_building(origin, "deg-roof", [-2.0, -2.0, 2.0, 2.0], 0.0, 5.0);
+        let mut deg_roof_bldg =
+            make_box_building(origin, "deg-roof", [-2.0, -2.0, 2.0, 2.0], 0.0, 5.0);
         deg_roof_bldg.roof = Some(RoofResult {
             shape: RoofShape::Gabled,
             ridge_height: Some(8.0),

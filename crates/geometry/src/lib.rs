@@ -10,7 +10,9 @@ pub mod shadow;
 
 pub use enu::{enu_to_lon_lat, lon_lat_to_enu};
 pub use epsilon::{EPS_DIR, EPS_LENGTH, EPS_SIN};
-pub use polygon::{PointRingLocation, locate_point_in_ring, point_in_polygon, point_on_segment, signed_area};
+pub use polygon::{
+    PointRingLocation, locate_point_in_ring, point_in_polygon, point_on_segment, signed_area,
+};
 pub use ray::{RayHit, RaySegmentHit, ray_vs_prism, ray_vs_segment_2d};
 pub use roof3d::{
     RoofMesh, Triangle3, build_roof_mesh, project_roof_mesh_shadow, ray_vs_roof_mesh,

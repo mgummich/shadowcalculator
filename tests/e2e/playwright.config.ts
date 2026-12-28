@@ -1,10 +1,12 @@
+import path from "node:path";
 import { defineConfig } from "@playwright/test";
 
 const PORT = process.env["OPENSUN_E2E_PORT"] ?? "4173";
+const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 
 export default defineConfig({
-  testDir: "e2e",
-  outputDir: "artifacts/.playwright",
+  testDir: ".",
+  outputDir: "../../artifacts/.playwright",
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -18,7 +20,8 @@ export default defineConfig({
     launchOptions: { args: ["--lang=en-GB"] },
   },
   webServer: {
-    command: `PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo xtask build-web && PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo xtask serve --port ${PORT}`,
+    command: `make dev PORT=${PORT}`,
+    cwd: REPO_ROOT,
     url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: process.env["OPENSUN_E2E_REUSE_SERVER"] === "1",
     timeout: 180_000,

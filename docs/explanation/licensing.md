@@ -14,7 +14,7 @@ Licence identifiers below were checked against the upstream repositories/registr
 |---|---|---|---|---|
 | SunLife | **unverified** — no upstream project of this name identified | GitHub repo/code search for "SunLife" returns only unrelated projects (insurance hackathon apps, none solar); no MIT-licensed solar/shadow library by this name found | nothing until the upstream is identified by URL | port or adapt any code while the source and its licence are unidentified |
 | MapLibre GL JS | `BSD-3-Clause` as declared by the package; GitHub reports `NOASSERTION`/"Other" because the LICENSE.txt appends attribution notices for incorporated code (mapbox-gl-js, glfx.js, d3-color) | https://registry.npmjs.org/maplibre-gl/latest (license: BSD-3-Clause), https://api.github.com/repos/maplibre/maplibre-gl-js/license (spdx_id: NOASSERTION) | use as a runtime dependency; ship with its LICENSE.txt reproduced in full, including the appended third-party notices | strip the appended notices; imply endorsement by MapLibre contributors |
-| pvlib-python | `BSD-3-Clause` | https://api.github.com/repos/pvlib/pvlib-python/license, LICENSE verified verbatim at https://raw.githubusercontent.com/pvlib/pvlib-python/main/LICENSE | (a) run it as a validation/reference oracle and generate reference data (`validation/pvlib/`); (b) extract published numeric constants from its module attributes into shipped code, with the BSD-3-Clause notice retained in `THIRD_PARTY_NOTICES.md` | copy pvlib functions, algorithm code, comments or docstrings into `crates/`; ship anything pvlib-derived without the retained copyright block and licence text |
+| pvlib-python | `BSD-3-Clause` | https://api.github.com/repos/pvlib/pvlib-python/license, LICENSE verified verbatim at https://raw.githubusercontent.com/pvlib/pvlib-python/main/LICENSE | (a) run it as a validation/reference oracle and generate reference data (`crates/validation/fixtures/pvlib/`); (b) extract published numeric constants from its module attributes into shipped code, with the BSD-3-Clause notice retained in `docs/reference/third-party-notices.md` | copy pvlib functions, algorithm code, comments or docstrings into `crates/`; ship anything pvlib-derived without the retained copyright block and licence text |
 | perliedman/shadow-mapper | `ISC` | https://api.github.com/repos/perliedman/shadow-mapper/license | compare against it; reference its approach; port code with the ISC notice retained | drop the ISC copyright/permission notice from any ported file |
 | SOLWEIG (UMEP / UMEP-processing) | `GPL-3.0` | https://api.github.com/repos/UMEP-dev/UMEP/license, https://api.github.com/repos/UMEP-dev/UMEP-processing/license | read it, study the algorithms, run it as a separate external process for comparison | copy, translate, or derive any SOLWEIG implementation into the Apache-2.0 core — GPL-3.0 is not compatible with distributing this project under Apache-2.0 alone |
 | ShadeMap / mapbox-gl-shadow-simulator | **no licence granted** — npm `license: "UNLICENSED"`, GitHub `license: null` | https://registry.npmjs.org/mapbox-gl-shadow-simulator/latest, https://api.github.com/repos/ted-piotrowski/mapbox-gl-shadow-simulator | observe behaviour; document architecture and UX in prose | copy, adapt, or transcribe any of its code; vendor the npm package |
@@ -22,16 +22,16 @@ Licence identifiers below were checked against the upstream repositories/registr
 
 ### pvlib is used in two distinct ways
 
-1. **Reference-data generation (not shipped in the app).** `validation/pvlib/generate_reference.py`
-   runs `pvlib.solarposition.spa_python` to produce `validation/pvlib/reference.json`, a test
+1. **Reference-data generation (not shipped in the app).** `crates/validation/fixtures/pvlib/generate_reference.py`
+   runs `pvlib.solarposition.spa_python` to produce `crates/validation/fixtures/pvlib/reference.json`, a test
    fixture for `crates/validation/src/pvlib.rs`.
-2. **Coefficient-table extraction (shipped).** `validation/pvlib/dump_tables.py` reads the SPA
+2. **Coefficient-table extraction (shipped).** `crates/validation/fixtures/pvlib/dump_tables.py` reads the SPA
    periodic-term arrays from `pvlib.spa` and emits `crates/solar/src/spa_tables.rs`, which ships
    in the product. Numeric constants and array names only — no pvlib functions, comments, or
    docstrings. The values are the published constants of Reda & Andreas, NREL/TP-560-34302,
    Tables A4.2/A4.3.
 
-Both uses are recorded in `THIRD_PARTY_NOTICES.md` under "Ported / derived source", with pvlib's
+Both uses are recorded in `docs/reference/third-party-notices.md` under "Ported / derived source", with pvlib's
 copyright block and full BSD-3-Clause text retained. Regenerating `spa_tables.rs` or
 `reference.json` against a different pvlib version requires updating the version recorded there.
 The SPA algorithm itself (`crates/solar/src/lib.rs`) was implemented from the NREL step list
@@ -131,9 +131,9 @@ document itself declares.
 
 ## How to add a dependency
 
-1. Record name, version, and SPDX licence in `THIRD_PARTY_NOTICES.md` (`cargo xtask check-licenses --write`).
+1. Record name, version, and SPDX licence in [third-party-notices.md](../reference/third-party-notices.md) (`cargo xtask check-licenses --write`).
 2. Copy any notice the licence requires (BSD/MIT/ISC copyright lines, MapLibre's appended blocks,
-   Apache NOTICE files) into `THIRD_PARTY_NOTICES.md`.
+   Apache NOTICE files) into `docs/reference/third-party-notices.md`.
 3. **No copyleft in core.** GPL/AGPL/LGPL and SSPL are rejected mechanically by
    `cargo xtask check-licenses` for anything linked into `crates/*` or `node_modules/`. Copyleft
    tools may be run as separate external processes only.
@@ -141,6 +141,6 @@ document itself declares.
    surface it in the app UI (map attribution control), not only in a docs file.
 5. Unidentifiable or `UNLICENSED` upstreams: no code, ever. Behaviour reference only.
 6. Code, constants, or generated data taken from a third-party source tree — even mechanically
-   extracted values — go in the "Ported / derived source" section of `THIRD_PARTY_NOTICES.md`
+   extracted values — go in the "Ported / derived source" section of `docs/reference/third-party-notices.md`
    with upstream URL, version, the retained copyright block and full licence text, and an explicit
    statement of what was and was not taken. The npm tables do not cover this case.

@@ -16,3 +16,6 @@ opensun-solar.workspace = true
 opensun-terrain.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

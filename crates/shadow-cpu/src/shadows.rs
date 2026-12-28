@@ -281,11 +281,7 @@ fn drape_prism_onto_terrain(
             .iter()
             .map(|v| {
                 let (pt, above) = drape_vertex_onto_terrain(
-                    Vec3 {
-                        e: v.e,
-                        n: v.n,
-                        u,
-                    },
+                    Vec3 { e: v.e, n: v.n, u },
                     dir,
                     terrain,
                     scene_origin,
@@ -377,12 +373,30 @@ fn drape_roof_mesh_onto_terrain(
         sub_tris.clear();
         subdivide_triangle_3d(tri, max_len_sq, &mut sub_tris);
         for st in &sub_tris {
-            let (pa, aa) =
-                drape_vertex_onto_terrain(st.a, dir, terrain, scene_origin, plane_height, outside_dem);
-            let (pb, ab) =
-                drape_vertex_onto_terrain(st.b, dir, terrain, scene_origin, plane_height, outside_dem);
-            let (pc, ac) =
-                drape_vertex_onto_terrain(st.c, dir, terrain, scene_origin, plane_height, outside_dem);
+            let (pa, aa) = drape_vertex_onto_terrain(
+                st.a,
+                dir,
+                terrain,
+                scene_origin,
+                plane_height,
+                outside_dem,
+            );
+            let (pb, ab) = drape_vertex_onto_terrain(
+                st.b,
+                dir,
+                terrain,
+                scene_origin,
+                plane_height,
+                outside_dem,
+            );
+            let (pc, ac) = drape_vertex_onto_terrain(
+                st.c,
+                dir,
+                terrain,
+                scene_origin,
+                plane_height,
+                outside_dem,
+            );
             if !(aa || ab || ac) {
                 continue;
             }
@@ -686,7 +700,9 @@ mod tests {
         BuildingObstacle, Footprint, Geometry, HeightQuality, PhenologyWindow, Position, Source,
         Transmission, VegetationObstacle,
     };
-    use opensun_geometry::{LonLatDeg, ShadowSkipReason, Vec2, enu_to_lon_lat, point_in_projected_shadow};
+    use opensun_geometry::{
+        LonLatDeg, ShadowSkipReason, Vec2, enu_to_lon_lat, point_in_projected_shadow,
+    };
     use opensun_terrain::{DemTile, ElevationGrid, lon_lat_to_tile, tile_key};
     use std::f64::consts::{FRAC_PI_4, PI};
 
@@ -780,10 +796,22 @@ mod tests {
         assert_eq!(s.obstacle_class, ObstacleClass::Building);
         assert!(matches!(s.shadow, PrismShadow::Shadow { .. }));
 
-        assert!(point_in_projected_shadow(&s.shadow, Vec2 { e: 0.0, n: 14.0 }));
-        assert!(!point_in_projected_shadow(&s.shadow, Vec2 { e: 0.0, n: 16.0 }));
-        assert!(point_in_projected_shadow(&s.shadow, Vec2 { e: 0.0, n: 0.0 }));
-        assert!(!point_in_projected_shadow(&s.shadow, Vec2 { e: 6.0, n: 10.0 }));
+        assert!(point_in_projected_shadow(
+            &s.shadow,
+            Vec2 { e: 0.0, n: 14.0 }
+        ));
+        assert!(!point_in_projected_shadow(
+            &s.shadow,
+            Vec2 { e: 0.0, n: 16.0 }
+        ));
+        assert!(point_in_projected_shadow(
+            &s.shadow,
+            Vec2 { e: 0.0, n: 0.0 }
+        ));
+        assert!(!point_in_projected_shadow(
+            &s.shadow,
+            Vec2 { e: 6.0, n: 10.0 }
+        ));
 
         // Bisect shadow tip to 15 m north.
         let mut inside = 14.0;
@@ -1058,8 +1086,7 @@ mod tests {
                 reason: ShadowSkipReason::PrismAtOrBelowPlane
             }
         );
-        let gabled_p35 =
-            projected_shadows(&gabled, sun_45_south(), Some(3.5), None, None).unwrap();
+        let gabled_p35 = projected_shadows(&gabled, sun_45_south(), Some(3.5), None, None).unwrap();
         assert!(point_in_projected_shadow(
             &gabled_p35.shadows[0].shadow,
             Vec2 { e: 0.0, n: 5.3 }
@@ -1089,12 +1116,7 @@ mod tests {
                 let mut heights = vec![0.0_f32; (SIZE * SIZE) as usize];
                 for py in 0..SIZE {
                     for px in 0..SIZE {
-                        let ll = tile_pixel_to_lon_lat(
-                            Tile { z: Z, x: tx, y: ty },
-                            px,
-                            py,
-                            SIZE,
-                        );
+                        let ll = tile_pixel_to_lon_lat(Tile { z: Z, x: tx, y: ty }, px, py, SIZE);
                         let n = lon_lat_to_enu(origin_ll, ll).n;
                         heights[(py * SIZE + px) as usize] = (slope_m_per_north_m * n) as f32;
                     }
@@ -1118,8 +1140,8 @@ mod tests {
 
     #[test]
     fn terrain_draped_shadow_upslope_downslope_duality_subdivision_and_dem_edge_fallback() {
-        use crate::visibility::{Occlusion, point_sun_visibility};
         use crate::scene::Observer;
+        use crate::visibility::{Occlusion, point_sun_visibility};
 
         // Building with north wall at n = 0.0 and anchor at (-5.0, 0.0) so ground_anchor == z_dem(-5, 0) == 0.0 m,
         // roof_height H = 12.0 m. Also use an 80 m E-W span ([-40..40]) to exercise >25 m edge subdivision!
@@ -1185,7 +1207,10 @@ mod tests {
         for &(n_test, expect_shaded) in &[(9.7, true), (10.3, false), (11.5, false)] {
             let in_draped =
                 point_in_projected_shadow(&up_draped.shadows[0].shadow, Vec2 { e: 0.0, n: n_test });
-            assert_eq!(in_draped, expect_shaded, "upslope drape mismatch at n={n_test}");
+            assert_eq!(
+                in_draped, expect_shaded,
+                "upslope drape mismatch at n={n_test}"
+            );
 
             let ll = at(0.0, n_test);
             let vis = point_sun_visibility(

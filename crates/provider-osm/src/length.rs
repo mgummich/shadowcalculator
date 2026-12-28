@@ -25,7 +25,10 @@ fn consume_decimal(s: &str) -> Option<(f64, &str)> {
         int_len
     };
 
-    let val = s[..total_len].parse::<f64>().ok().filter(|v| v.is_finite())?;
+    let val = s[..total_len]
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())?;
     Some((val, &s[total_len..]))
 }
 

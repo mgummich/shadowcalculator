@@ -610,8 +610,7 @@ pub fn import_provider_json(
             }],
             failures: parsed.failures,
         }
-    } else if val.is_array()
-        || val.get("type").and_then(Value::as_str) == Some("FeatureCollection")
+    } else if val.is_array() || val.get("type").and_then(Value::as_str) == Some("FeatureCollection")
     {
         let parsed = parse_overture_buildings(&val, &OvertureParseOptions::default())?;
         CandidateHalf {
@@ -678,9 +677,7 @@ pub fn import_provider_json(
             vegetation.extend(prev.scene.vegetation.clone());
         }
         for s in &prev.sources {
-            if s.provider_id.as_deref() != Some(half.provider)
-                && s.status != SourceStatus::Absent
-            {
+            if s.provider_id.as_deref() != Some(half.provider) && s.status != SourceStatus::Absent {
                 sources.push(s.clone());
             }
         }
@@ -765,7 +762,8 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn import_provider_json_is_order_invariant_preserves_building_parts_and_replaces_same_provider() {
+    fn import_provider_json_is_order_invariant_preserves_building_parts_and_replaces_same_provider()
+    {
         let origin = SceneOrigin {
             lon: 11.5757,
             lat: 48.1373,
@@ -840,8 +838,20 @@ mod tests {
         let replaced =
             import_provider_json(&overture_other, origin, Some(&osm_then_ov), &ZeroClock).unwrap();
         assert_eq!(replaced.building_count, 2);
-        assert!(replaced.scene.buildings.iter().any(|b| b.id == "osm:way/500" && b.roof_height == 12.0));
-        assert!(replaced.scene.buildings.iter().any(|b| b.id == "overture:gers-other"));
+        assert!(
+            replaced
+                .scene
+                .buildings
+                .iter()
+                .any(|b| b.id == "osm:way/500" && b.roof_height == 12.0)
+        );
+        assert!(
+            replaced
+                .scene
+                .buildings
+                .iter()
+                .any(|b| b.id == "overture:gers-other")
+        );
 
         // 3. CityJSON Building + BuildingPart keeps `is_part` distinct across subsequent OSM import.
         let cityjson_parts = json!({
@@ -872,7 +882,19 @@ mod tests {
         let cj_plus_osm =
             import_provider_json(&osm_json, origin, Some(&cj_loaded), &ZeroClock).unwrap();
         assert_eq!(cj_plus_osm.building_count, 3);
-        assert!(cj_plus_osm.scene.buildings.iter().any(|b| b.id == "cityjson:wing"));
-        assert!(cj_plus_osm.scene.buildings.iter().any(|b| b.id == "cityjson:parent"));
+        assert!(
+            cj_plus_osm
+                .scene
+                .buildings
+                .iter()
+                .any(|b| b.id == "cityjson:wing")
+        );
+        assert!(
+            cj_plus_osm
+                .scene
+                .buildings
+                .iter()
+                .any(|b| b.id == "cityjson:parent")
+        );
     }
 }

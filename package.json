@@ -7,11 +7,11 @@
   "scripts": {
     "check:architecture": "cargo xtask check-architecture",
     "check:licenses": "cargo xtask check-licenses",
-    "typecheck": "tsc -p e2e",
+    "typecheck": "tsc -p tests/e2e",
     "test": "cargo test --workspace",
     "build": "cargo xtask build-web",
     "dev": "cargo xtask build-web && cargo xtask serve --port 5173",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test -c tests/e2e/playwright.config.ts",
     "verify": "cargo xtask verify && npm run typecheck",
     "verify:full": "npm run verify && npm run test:e2e"
   },

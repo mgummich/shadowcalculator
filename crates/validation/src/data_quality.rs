@@ -152,11 +152,7 @@ fn dq04_cross_provider_merge_better_method_wins_height() {
         &[osm.clone(), overture.clone()],
         &ConflateOptions::default(),
     );
-    let backward = conflate_buildings(
-        DQ_ORIGIN,
-        &[overture, osm],
-        &ConflateOptions::default(),
-    );
+    let backward = conflate_buildings(DQ_ORIGIN, &[overture, osm], &ConflateOptions::default());
     assert_eq!(
         serde_json::to_string(&backward).unwrap(),
         serde_json::to_string(&forward).unwrap()
@@ -258,11 +254,7 @@ fn dq06_height_conflict_deterministic_policy_not_averaged() {
         &[osm.clone(), overture.clone()],
         &ConflateOptions::default(),
     );
-    let backward = conflate_buildings(
-        DQ_ORIGIN,
-        &[overture, osm],
-        &ConflateOptions::default(),
-    );
+    let backward = conflate_buildings(DQ_ORIGIN, &[overture, osm], &ConflateOptions::default());
     assert_eq!(
         serde_json::to_string(&backward).unwrap(),
         serde_json::to_string(&forward).unwrap()
@@ -557,8 +549,7 @@ fn dq10_vegetation_quality_geometry_and_height_improve_transmission_stays_inferr
     let bare_tree = osm_node(101, 0.0005, 0.0005, Some(&[("natural", "tree")]));
     let raw = overpass_doc(vec![explicit_tree, bare_tree]);
 
-    let parsed =
-        parse_overpass_candidates(&raw, &OsmParseOptions::default()).expect("DQ-10 parse");
+    let parsed = parse_overpass_candidates(&raw, &OsmParseOptions::default()).expect("DQ-10 parse");
     assert_eq!(parsed.vegetation.len(), 2);
 
     let exp_v = parsed
@@ -620,11 +611,7 @@ fn dq11_adjacent_terraced_footprints_stay_two_buildings() {
         &[left.clone(), right.clone()],
         &ConflateOptions::default(),
     );
-    let backward = conflate_buildings(
-        DQ_ORIGIN,
-        &[right, left],
-        &ConflateOptions::default(),
-    );
+    let backward = conflate_buildings(DQ_ORIGIN, &[right, left], &ConflateOptions::default());
     assert_eq!(
         serde_json::to_string(&backward).unwrap(),
         serde_json::to_string(&forward).unwrap()
@@ -707,10 +694,7 @@ fn dq12_partial_provider_outage_retains_healthy_provider_untouched() {
     assert_eq!(b.source.provider, "osm");
     assert_eq!(
         b.merged_from,
-        Some(vec![DataSourceRef::new(
-            "osm",
-            Some("way/120".to_string())
-        )])
+        Some(vec![DataSourceRef::new("osm", Some("way/120".to_string()))])
     );
     assert_eq!(b.height_method, Some(HeightMethod::ExplicitTag));
     let q = b.quality.as_ref().expect("building quality");

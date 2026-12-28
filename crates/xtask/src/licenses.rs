@@ -50,7 +50,8 @@ fn validate_spdx_license(lic: &str) -> Result<(), String> {
         }
     }
 
-    for token in trimmed.split(|c: char| matches!(c, '(' | ')' | '/' | ',') || c.is_ascii_whitespace())
+    for token in
+        trimmed.split(|c: char| matches!(c, '(' | ')' | '/' | ',') || c.is_ascii_whitespace())
     {
         if token.is_empty() || matches!(token, "OR" | "AND" | "WITH") {
             continue;
@@ -249,21 +250,21 @@ pub fn check_licenses(root: &Path, write_mode: bool) -> Result<(), String> {
         }
     }
 
-    let notices_path = root.join("THIRD_PARTY_NOTICES.md");
+    let notices_path = root.join("docs/reference/third-party-notices.md");
     if write_mode {
         let generated = render_notices(&cargo_pkgs, &npm_pkgs);
         fs::write(&notices_path, generated)
-            .map_err(|e| format!("write THIRD_PARTY_NOTICES.md: {e}"))?;
+            .map_err(|e| format!("write docs/reference/third-party-notices.md: {e}"))?;
     }
 
     let notices = fs::read_to_string(&notices_path)
-        .map_err(|e| format!("read THIRD_PARTY_NOTICES.md: {e}"))?;
+        .map_err(|e| format!("read docs/reference/third-party-notices.md: {e}"))?;
 
     if !notices.contains("pvlib-python — BSD-3-Clause")
         || !notices.contains("Copyright (c) 2023 pvlib python Contributors")
     {
         failures.push(
-            "THIRD_PARTY_NOTICES.md is missing required pvlib-python BSD-3-Clause attribution"
+            "docs/reference/third-party-notices.md is missing required pvlib-python BSD-3-Clause attribution"
                 .to_string(),
         );
     }
@@ -274,7 +275,7 @@ pub fn check_licenses(root: &Path, write_mode: bool) -> Result<(), String> {
         expected_rows.insert(expected_row.clone());
         if !notices.contains(&expected_row) {
             failures.push(format!(
-                "THIRD_PARTY_NOTICES.md missing Cargo row `{expected_row}` (run: cargo xtask check-licenses --write)"
+                "docs/reference/third-party-notices.md missing Cargo row `{expected_row}` (run: cargo xtask check-licenses --write)"
             ));
         }
     }
@@ -286,7 +287,7 @@ pub fn check_licenses(root: &Path, write_mode: bool) -> Result<(), String> {
         expected_rows.insert(expected_row.clone());
         if !notices.contains(&expected_row) {
             failures.push(format!(
-                "THIRD_PARTY_NOTICES.md missing npm row `{expected_row}` (run: cargo xtask check-licenses --write)"
+                "docs/reference/third-party-notices.md missing npm row `{expected_row}` (run: cargo xtask check-licenses --write)"
             ));
         }
     }
@@ -300,11 +301,11 @@ pub fn check_licenses(root: &Path, write_mode: bool) -> Result<(), String> {
         {
             if !expected_rows.contains(trimmed) {
                 failures.push(format!(
-                    "THIRD_PARTY_NOTICES.md has stale or unexpected table row `{trimmed}` (run: cargo xtask check-licenses --write)"
+                    "docs/reference/third-party-notices.md has stale or unexpected table row `{trimmed}` (run: cargo xtask check-licenses --write)"
                 ));
             } else if !seen_actual.insert(trimmed.to_string()) {
                 failures.push(format!(
-                    "THIRD_PARTY_NOTICES.md has duplicate table row `{trimmed}` (run: cargo xtask check-licenses --write)"
+                    "docs/reference/third-party-notices.md has duplicate table row `{trimmed}` (run: cargo xtask check-licenses --write)"
                 ));
             }
         }
@@ -332,7 +333,7 @@ fn render_notices(cargo_pkgs: &[PkgRecord], npm_pkgs: &[PkgRecord]) -> String {
         "# Third-party notices\n\n\
 OpenSun original code is Apache-2.0. This file lists all third-party Rust crates (`Cargo.lock`),\n\
 browser/E2E npm packages (`node_modules`), and derived scientific constants in this repository.\n\
-Policy lives in `docs/LICENSING.md`.\n\n\
+Policy lives in `docs/explanation/licensing.md`.\n\n\
 Machine-checked by `cargo xtask check-licenses`; regenerate with `cargo xtask check-licenses --write`.\n\n\
 ## Rust crates (`Cargo.lock`)\n\n\
 | Crate | Version | Licence |\n\
@@ -361,13 +362,13 @@ Machine-checked by `cargo xtask check-licenses`; regenerate with `cargo xtask ch
 ## Ported / derived source\n\n\
 ### pvlib-python — BSD-3-Clause\n\n\
 - Upstream: https://github.com/pvlib/pvlib-python\n\
-- Version used: 0.15.2 (recorded in `validation/pvlib/reference.json` as `pvlib_version`)\n\n\
+- Version used: 0.15.2 (recorded in `crates/validation/fixtures/pvlib/reference.json` as `pvlib_version`)\n\n\
 **Derived and shipped:** `crates/solar/src/spa_tables.rs` — the NREL SPA periodic-term\n\
 coefficient tables (`L0`–`L5`, `B0`–`B1`, `R0`–`R4`, `NUTATION_YTERMS`, `NUTATION_ABCD`),\n\
 extracted mechanically from `pvlib.spa` module attributes. Only published numeric constants\n\
 (Reda & Andreas, NREL/TP-560-34302, Tables A4.2/A4.3) and array names were taken; no pvlib\n\
 algorithm code, functions, or docstrings were copied.\n\n\
-**Also derived, not shipped in the app bundle:** `validation/pvlib/reference.json` is numeric\n\
+**Also derived, not shipped in the app bundle:** `crates/validation/fixtures/pvlib/reference.json` is numeric\n\
 reference output generated by running `pvlib.solarposition.spa_python`.\n\n\
 ```text\n\
 BSD 3-Clause License\n\n\
@@ -398,7 +399,7 @@ SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.\n\
 ```\n\n\
 ## Data attribution\n\n\
 Data terms and mandatory display attributions (OpenStreetMap ODbL, Overture Maps, AWS Terrain Tiles,\n\
-CityJSON per-dataset provenance) are documented in `docs/LICENSING.md` and rendered dynamically in\n\
+CityJSON per-dataset provenance) are documented in `docs/explanation/licensing.md` and rendered dynamically in\n\
 the application's attribution bar.\n",
     );
     out

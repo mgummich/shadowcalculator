@@ -441,4 +441,12 @@ impl Failure {
     }
 }
 
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.display_text())
+    }
+}
+
+impl std::error::Error for Failure {}
+
 pub type OpenSunResult<T> = std::result::Result<T, Failure>;

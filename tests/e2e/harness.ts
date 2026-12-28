@@ -2,9 +2,9 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, type Page } from "@playwright/test";
 
-const ARTIFACTS = path.resolve(import.meta.dirname, "..", "artifacts");
+const ARTIFACTS = path.resolve(import.meta.dirname, "..", "..", "artifacts");
 
-/** URL param contract — see docs/DEVELOPMENT.md. */
+/** URL param contract — see docs/reference/url-parameters.md. */
 export type Scene = {
   /** Frozen instant, ISO-8601 UTC. */
   t: string;
@@ -35,8 +35,8 @@ export type Artifacts = Collected & {
 
 /**
  * Origin of every `?scene=` verify scene (`crates/opensun-web/src/verify_scenes.rs`, Munich).
- * Kept in the black-box E2E harness because `e2e/` never imports internal crate files, and
- * this coordinate is part of the public `?scene=` contract in `docs/DEVELOPMENT.md`.
+ * Kept in the black-box E2E harness because `tests/e2e/` never imports internal crate files, and
+ * this coordinate is part of the public `?scene=` contract in `docs/reference/url-parameters.md`.
  */
 export const VERIFY_SCENE_ORIGIN = { lon: 11.5756, lat: 48.1372 };
 

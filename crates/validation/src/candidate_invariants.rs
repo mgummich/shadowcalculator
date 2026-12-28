@@ -29,13 +29,15 @@ fn assert_candidate_invariants(provider_label: &str, candidates: &[BuildingCandi
         );
 
         let outer = match &c.footprint {
-            Footprint::Polygon(rings) => rings
-                .first()
-                .unwrap_or_else(|| panic!("{provider_label}: {} missing outer ring", c.candidate_id)),
+            Footprint::Polygon(rings) => rings.first().unwrap_or_else(|| {
+                panic!("{provider_label}: {} missing outer ring", c.candidate_id)
+            }),
             Footprint::MultiPolygon(polys) => polys
                 .first()
                 .and_then(|rings| rings.first())
-                .unwrap_or_else(|| panic!("{provider_label}: {} missing outer ring", c.candidate_id)),
+                .unwrap_or_else(|| {
+                    panic!("{provider_label}: {} missing outer ring", c.candidate_id)
+                }),
         };
         assert!(
             outer.len() >= 4,

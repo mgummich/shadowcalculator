@@ -39,7 +39,9 @@ pub fn build_web(root: &Path) -> Result<(), String> {
         .status()
         .map_err(|e| format!("failed to run cargo build wasm: {e}"))?;
     if !status.success() {
-        return Err(format!("cargo build wasm32-unknown-unknown failed with {status}"));
+        return Err(format!(
+            "cargo build wasm32-unknown-unknown failed with {status}"
+        ));
     }
 
     let wasm_input = target_dir.join("wasm32-unknown-unknown/release/opensun_web.wasm");
@@ -77,15 +79,23 @@ pub fn build_web(root: &Path) -> Result<(), String> {
     for file in ["index.html", "maplibre-bridge.js"] {
         let src = static_dir.join(file);
         if src.is_file() {
-            fs::copy(&src, dist.join(file))
-                .map_err(|e| format!("copy {}: {e}", src.display()))?;
+            fs::copy(&src, dist.join(file)).map_err(|e| format!("copy {}: {e}", src.display()))?;
         }
     }
 
     let copies = [
-        ("node_modules/maplibre-gl/dist/maplibre-gl.js", "vendor/maplibre-gl.js"),
-        ("node_modules/maplibre-gl/dist/maplibre-gl.css", "vendor/maplibre-gl.css"),
-        ("node_modules/maplibre-gl/LICENSE.txt", "licenses/maplibre-gl-LICENSE.txt"),
+        (
+            "node_modules/maplibre-gl/dist/maplibre-gl.js",
+            "vendor/maplibre-gl.js",
+        ),
+        (
+            "node_modules/maplibre-gl/dist/maplibre-gl.css",
+            "vendor/maplibre-gl.css",
+        ),
+        (
+            "node_modules/maplibre-gl/LICENSE.txt",
+            "licenses/maplibre-gl-LICENSE.txt",
+        ),
     ];
     for (src_rel, dst_rel) in copies {
         let src = root.join(src_rel);
