@@ -492,8 +492,17 @@ export async function fetchAndDecodeRgba(url, timeoutMs) {
   }
 }
 
+const MAX_IMPORT_FILE_BYTES = 64 * 1024 * 1024;
+
 export async function readFileAsText(file) {
   try {
+    if (file && typeof file.size === "number" && file.size > MAX_IMPORT_FILE_BYTES) {
+      return {
+        ok: false,
+        text: "",
+        error: `file size (${(file.size / (1024 * 1024)).toFixed(1)} MiB) exceeds 64 MiB browser import limit`,
+      };
+    }
     const text = await file.text();
     return { ok: true, text, error: null };
   } catch (err) {
@@ -519,6 +528,13 @@ export async function executeWebGpuSpatialGrid(
   roofTrisF32,
   demHeightsF32,
 ) {
+  if (!Number.isInteger(cellCount) || cellCount <= 0) {
+    return {
+      ok: false,
+      outF32: null,
+      error: `invalid spatial grid cellCount (${cellCount}); using CPU reference engine`,
+    };
+  }
   if (typeof navigator === "undefined" || !navigator.gpu) {
     return {
       ok: false,
@@ -539,9 +555,29 @@ export async function executeWebGpuSpatialGrid(
       };
     }
     device = await adapter.requestDevice();
+    const maxBufferSize = device.limits?.maxBufferSize ?? 268_435_456;
+    const maxStorageBinding = device.limits?.maxStorageBufferBindingSize ?? 134_217_728;
+    const maxUniformBinding = device.limits?.maxUniformBufferBindingSize ?? 65_536;
+
+    const assertBufferLimit = (byteLen, usage) => {
+      if (byteLen > maxBufferSize) {
+        throw new Error(`GPU buffer (${byteLen} B) exceeds device maxBufferSize (${maxBufferSize} B)`);
+      }
+      if ((usage & GPUBufferUsage.STORAGE) !== 0 && byteLen > maxStorageBinding) {
+        throw new Error(
+          `GPU storage buffer (${byteLen} B) exceeds device maxStorageBufferBindingSize (${maxStorageBinding} B)`,
+        );
+      }
+      if ((usage & GPUBufferUsage.UNIFORM) !== 0 && byteLen > maxUniformBinding) {
+        throw new Error(
+          `GPU uniform buffer (${byteLen} B) exceeds device maxUniformBufferBindingSize (${maxUniformBinding} B)`,
+        );
+      }
+    };
 
     const makeUploadBuffer = (typedArray, usage) => {
       const byteLen = Math.max(16, (typedArray.byteLength + 3) & ~3);
+      assertBufferLimit(byteLen, usage);
       const buf = device.createBuffer({
         size: byteLen,
         usage,
@@ -579,6 +615,7 @@ export async function executeWebGpuSpatialGrid(
     const b8 = makeUploadBuffer(demHeightsF32, GPUBufferUsage.STORAGE);
 
     const outByteLen = Math.max(8, cellCount * 8);
+    assertBufferLimit(outByteLen, GPUBufferUsage.STORAGE);
     const outBuf = device.createBuffer({
       size: outByteLen,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,

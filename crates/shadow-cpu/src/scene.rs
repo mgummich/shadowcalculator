@@ -1,18 +1,17 @@
 //! Scene reduction to ENU geometry prisms, shared vertical datum resolution, and deciduous phenology.
 
+pub use opensun_data_model::{LEAF_OFF_TRANSMISSION, is_leaf_on_day, validate_lon_lat};
 use opensun_data_model::{
     Failure, Footprint, Geometry, OpenSunResult, PhenologyWindow, Position, Scene, TerrainModel,
+    extract_roof_outer_rings_positions,
 };
 use opensun_geometry::{
     LonLatDeg, PolygonWithHoles, Prism, Ring, RoofMesh, Vec3, build_roof_mesh, lon_lat_to_enu,
 };
+pub use opensun_solar::utc_day_of_year;
 use opensun_solar::{SurfaceOrientation, surface_normal_enu};
 use opensun_terrain::{ElevationGrid, sample_elevation};
 use serde::{Deserialize, Serialize};
-
-/// Bare-crown winter direct-beam transmissivity for leafless deciduous canopies
-/// (Konarska et al. 2014, *Agricultural and Forest Meteorology* 184, 247-257).
-pub const LEAF_OFF_TRANSMISSION: f64 = 0.55;
 
 /// DEM grid plus optional horizon-march sampling parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90,20 +89,6 @@ pub struct PreparedScene {
     pub vegetation: Vec<PreparedObstacle>,
     pub limitations: Vec<Failure>,
     pub has_terrain: bool,
-}
-
-pub(crate) fn validate_lon_lat(lon: f64, lat: f64, prefix: &str) -> OpenSunResult<()> {
-    if !lon.is_finite() || !(-180.0..=180.0).contains(&lon) {
-        return Err(Failure::malformed(format!(
-            "{prefix}.lon must be finite in [-180, 180] degrees, got {lon}"
-        )));
-    }
-    if !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
-        return Err(Failure::malformed(format!(
-            "{prefix}.lat must be finite in [-90, 90] degrees, got {lat}"
-        )));
-    }
-    Ok(())
 }
 
 pub(crate) fn validate_observer(observer: &Observer) -> OpenSunResult<()> {
@@ -253,44 +238,13 @@ fn prepare_building_roof_mesh(
         None => ground_elevation(terrain, origin.lon, origin.lat)?,
     };
     let default_rel_z = b.roof_height - b.base_height;
-    let z_of = |pos: &Position| pos.get(2).copied().unwrap_or(default_rel_z);
+    let (outer_rings, has_interior_hole) =
+        extract_roof_outer_rings_positions(&roof.faces_3d, default_rel_z)?;
 
-    let mut has_interior_hole = false;
-    let mut polys_3d = Vec::with_capacity(roof.faces_3d.len());
-    for face in &roof.faces_3d {
-        if face.len() > 1 {
-            has_interior_hole = true;
-        }
-        for ring in face {
-            for pos in ring {
-                if pos.len() < 2
-                    || !pos[0].is_finite()
-                    || !pos[1].is_finite()
-                    || pos.get(2).is_some_and(|z| !z.is_finite())
-                {
-                    return Err(Failure::malformed(
-                        "3D roof face ring contains invalid position",
-                    ));
-                }
-            }
-        }
-        let Some(outer) = face.first() else {
-            continue;
-        };
-        if outer.is_empty() {
-            continue;
-        }
-        let n = outer.len();
-        let closed = n >= 2
-            && outer[n - 1][0] == outer[0][0]
-            && outer[n - 1][1] == outer[0][1]
-            && z_of(&outer[n - 1]) == z_of(&outer[0]);
-        let count = if closed { n - 1 } else { n };
-        if count < 3 {
-            continue;
-        }
-        let mut ring_3d = Vec::with_capacity(count);
-        for pos in &outer[..count] {
+    let mut polys_3d = Vec::with_capacity(outer_rings.len());
+    for outer in outer_rings {
+        let mut ring_3d = Vec::with_capacity(outer.len());
+        for pos in outer {
             let enu = lon_lat_to_enu(
                 origin,
                 LonLatDeg {
@@ -298,10 +252,11 @@ fn prepare_building_roof_mesh(
                     lat: pos[1],
                 },
             );
+            let rel_z = pos.get(2).copied().unwrap_or(default_rel_z);
             ring_3d.push(Vec3 {
                 e: enu.e,
                 n: enu.n,
-                u: ground + b.base_height + z_of(pos),
+                u: ground + b.base_height + rel_z,
             });
         }
         polys_3d.push(ring_3d);
@@ -423,35 +378,7 @@ pub fn prepare_scene(scene: &Scene, terrain: Option<&TerrainInput>) -> OpenSunRe
     })
 }
 
-pub(crate) use opensun_solar::{civil_from_days, days_from_civil, days_in_month};
-
-/// Deterministic UTC day-of-year (`1..=366`) from UTC epoch milliseconds.
-pub fn utc_day_of_year(timestamp_ms: f64) -> u16 {
-    if !timestamp_ms.is_finite() {
-        return 1;
-    }
-    let days_f = (timestamp_ms / 86_400_000.0).floor();
-    // Clamp well inside i64 civil calendar bounds (-1_000_000..=1_000_000 years) to avoid overflow.
-    if !(-400_000_000.0..=400_000_000.0).contains(&days_f) {
-        return 1;
-    }
-    let days = days_f as i64;
-    let (year, _, _) = civil_from_days(days);
-    let jan1 = days_from_civil(year, 1, 1);
-    (days - jan1 + 1) as u16
-}
-
-/// Evaluate whether `day_of_year` (`1..=366`) falls inside the half-open leaf-on window
-/// `[leaf_on_start, leaf_on_end)`, including Southern-Hemisphere year-wrap windows.
-pub fn is_leaf_on_day(phenology: PhenologyWindow, day_of_year: u16) -> bool {
-    if phenology.leaf_on_start == phenology.leaf_on_end {
-        false
-    } else if phenology.leaf_on_start < phenology.leaf_on_end {
-        day_of_year >= phenology.leaf_on_start && day_of_year < phenology.leaf_on_end
-    } else {
-        day_of_year >= phenology.leaf_on_start || day_of_year < phenology.leaf_on_end
-    }
-}
+pub(crate) use opensun_solar::{days_from_civil, days_in_month};
 
 /// Resolve an obstacle's direct-beam transmission at an optional UTC timestamp, applying
 /// deciduous phenology when present and returning any associated data-limitation note.

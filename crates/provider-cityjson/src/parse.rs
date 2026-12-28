@@ -369,18 +369,20 @@ fn surface_to_polygon_rings_3d(
     Ok(rings)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn derive_roof(
-    surfaces: &[RawSurface],
-    vertices: &[RealVertex],
+struct RoofDeriveInput<'a> {
+    surfaces: &'a [RawSurface],
+    vertices: &'a [RealVertex],
     min_z: f64,
     lod_num: Option<i64>,
-    source: &DataSourceRef,
-    height: Option<&HeightResult>,
-    attributes: Option<&Map<String, Value>>,
-    obj_id: &str,
-) -> OpenSunResult<Option<RoofResult>> {
-    let roof_surfaces: Vec<RawSurface> = surfaces
+    source: &'a DataSourceRef,
+    height: Option<&'a HeightResult>,
+    attributes: Option<&'a Map<String, Value>>,
+    obj_id: &'a str,
+}
+
+fn derive_roof(input: RoofDeriveInput<'_>) -> OpenSunResult<Option<RoofResult>> {
+    let roof_surfaces: Vec<RawSurface> = input
+        .surfaces
         .iter()
         .filter(|s| s.semantic_type.as_deref() == Some("RoofSurface"))
         .cloned()
@@ -388,7 +390,7 @@ fn derive_roof(
     if roof_surfaces.is_empty() {
         return Ok(None);
     }
-    let Some(range) = z_range(&roof_surfaces, vertices) else {
+    let Some(range) = z_range(&roof_surfaces, input.vertices) else {
         return Ok(None);
     };
 
@@ -396,7 +398,8 @@ fn derive_roof(
     let shape = if flat {
         RoofShape::Flat
     } else {
-        let tag = attributes
+        let tag = input
+            .attributes
             .and_then(|a| a.get("roofType"))
             .and_then(Value::as_str)
             .map(|s| s.to_ascii_lowercase());
@@ -406,17 +409,19 @@ fn derive_roof(
         }
     };
 
-    let is_lod2_or_higher = lod_num.is_some_and(|n| n >= 2);
-    let ridge_above_ground = range.max - min_z;
-    let ridge_height = height.and_then(|h| (ridge_above_ground > h.value).then_some(ridge_above_ground));
+    let is_lod2_or_higher = input.lod_num.is_some_and(|n| n >= 2);
+    let ridge_above_ground = range.max - input.min_z;
+    let ridge_height = input
+        .height
+        .and_then(|h| (ridge_above_ground > h.value).then_some(ridge_above_ground));
     let faces_3d = if is_lod2_or_higher && !flat && ridge_height.is_some() {
         let mut faces = Vec::with_capacity(roof_surfaces.len());
         for (i, surface) in roof_surfaces.iter().enumerate() {
             faces.push(surface_to_polygon_rings_3d(
                 surface,
-                vertices,
-                min_z,
-                &format!("{obj_id}.roofSurface[{i}]"),
+                input.vertices,
+                input.min_z,
+                &format!("{}.roofSurface[{i}]", input.obj_id),
             )?);
         }
         faces
@@ -445,7 +450,7 @@ fn derive_roof(
     Ok(Some(RoofResult {
         shape,
         ridge_height,
-        quality: data_quality(level, source.clone(), issues, assumptions),
+        quality: data_quality(level, input.source.clone(), issues, assumptions),
         faces_3d,
     }))
 }
@@ -468,16 +473,19 @@ fn resolve_parent_id(
     None
 }
 
-#[allow(clippy::too_many_arguments)]
+struct DocParseContext<'a> {
+    all: &'a BTreeMap<String, CityObjectRaw<'a>>,
+    vertices: &'a [RealVertex],
+    crs: CrsSpec,
+    dataset: Option<&'a str>,
+    doc_version: &'a str,
+    options: &'a CityJsonParseOptions,
+}
+
 fn process_object(
     id: &str,
     obj: &CityObjectRaw<'_>,
-    all: &BTreeMap<String, CityObjectRaw<'_>>,
-    vertices: &[RealVertex],
-    crs: CrsSpec,
-    dataset: Option<&str>,
-    doc_version: &str,
-    options: &CityJsonParseOptions,
+    doc: &DocParseContext<'_>,
     out: &mut CityJsonParseResult,
 ) {
     let selected = match select_geometry(obj.geometry, id) {
@@ -510,8 +518,8 @@ fn process_object(
     for surface in &selected.surfaces {
         for ring in &surface.rings {
             for &idx in ring {
-                if idx < 0 || (idx as usize) >= vertices.len() {
-                    let upper = vertices.len().saturating_sub(1);
+                if idx < 0 || (idx as usize) >= doc.vertices.len() {
+                    let upper = doc.vertices.len().saturating_sub(1);
                     out.failures.push(Failure::malformed(format!(
                         "{id}: vertex index {idx} out of range (0..{upper})"
                     )));
@@ -521,13 +529,13 @@ fn process_object(
         }
     }
 
-    let Some(range) = z_range(&selected.surfaces, vertices) else {
+    let Some(range) = z_range(&selected.surfaces, doc.vertices) else {
         out.failures
             .push(Failure::malformed(format!("{id}: geometry has no vertices")));
         return;
     };
 
-    let footprint = match derive_footprint(&selected.surfaces, vertices, range.min, id) {
+    let footprint = match derive_footprint(&selected.surfaces, doc.vertices, range.min, id) {
         Ok(fp) => fp,
         Err(failure) => {
             out.failures.push(failure);
@@ -538,7 +546,7 @@ fn process_object(
     let mut is_part = false;
     let mut parent_id = None;
     if obj.obj_type == "BuildingPart" {
-        let Some(pid) = resolve_parent_id(id, obj, all) else {
+        let Some(pid) = resolve_parent_id(id, obj, doc.all) else {
             out.failures.push(Failure::malformed(format!(
                 "{id}: BuildingPart has no resolvable parent Building"
             )));
@@ -551,8 +559,8 @@ fn process_object(
     let source = DataSourceRef {
         provider: PROVIDER.to_string(),
         source_id: Some(id.to_string()),
-        dataset: dataset.map(str::to_string),
-        version: Some(doc_version.to_string()),
+        dataset: doc.dataset.map(str::to_string),
+        version: Some(doc.doc_version.to_string()),
     };
 
     let non_roof_surfaces: Vec<RawSurface> = selected
@@ -561,7 +569,7 @@ fn process_object(
         .filter(|s| s.semantic_type.as_deref() != Some("RoofSurface"))
         .cloned()
         .collect();
-    let non_roof_range = z_range(&non_roof_surfaces, vertices).unwrap_or(range);
+    let non_roof_range = z_range(&non_roof_surfaces, doc.vertices).unwrap_or(range);
     let height = derive_height(
         obj.attributes,
         range.min,
@@ -569,18 +577,18 @@ fn process_object(
         lod_num,
         &source,
         &lod_assumption,
-        options,
+        doc.options,
     );
-    let roof = match derive_roof(
-        &selected.surfaces,
-        vertices,
-        range.min,
+    let roof = match derive_roof(RoofDeriveInput {
+        surfaces: &selected.surfaces,
+        vertices: doc.vertices,
+        min_z: range.min,
         lod_num,
-        &source,
-        height.as_ref(),
-        obj.attributes,
-        id,
-    ) {
+        source: &source,
+        height: height.as_ref(),
+        attributes: obj.attributes,
+        obj_id: id,
+    }) {
         Ok(roof) => roof,
         Err(failure) => {
             out.failures.push(failure);
@@ -592,14 +600,15 @@ fn process_object(
         .children
         .iter()
         .filter(|child_id| {
-            all.get(*child_id)
+            doc.all
+                .get(*child_id)
                 .is_some_and(|c| c.obj_type == "BuildingPart")
         })
         .cloned()
         .collect();
 
     let mut fp_assumptions = vec![lod_assumption];
-    if let Some(crs_assumption) = crs.reprojection_assumption() {
+    if let Some(crs_assumption) = doc.crs.reprojection_assumption() {
         fp_assumptions.push(crs_assumption);
     }
     if !footprint.authoritative {
@@ -720,21 +729,19 @@ pub fn parse_cityjson(
         }
     }
 
+    let doc_ctx = DocParseContext {
+        all: &all,
+        vertices: &vertices,
+        crs,
+        dataset,
+        doc_version,
+        options,
+    };
     for (id, co) in &all {
         if co.obj_type != "Building" && co.obj_type != "BuildingPart" {
             continue;
         }
-        process_object(
-            id,
-            co,
-            &all,
-            &vertices,
-            crs,
-            dataset,
-            doc_version,
-            options,
-            &mut out,
-        );
+        process_object(id, co, &doc_ctx, &mut out);
     }
 
     Ok(out)

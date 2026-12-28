@@ -1142,5 +1142,117 @@ mod tests {
             })
             .is_err()
         );
+        // Zero-area bbox (`south == north`, `west == east`), > 4096 cells, sub-second cadence, and oversized windows rejected.
+        assert!(
+            pack_spatial_grid_buffers(&GpuPackRequest {
+                south: north,
+                ..base_req
+            })
+            .is_err()
+        );
+        assert!(
+            pack_spatial_grid_buffers(&GpuPackRequest {
+                west: east,
+                ..base_req
+            })
+            .is_err()
+        );
+        assert!(
+            pack_spatial_grid_buffers(&GpuPackRequest {
+                cols: 65,
+                rows: 65,
+                ..base_req
+            })
+            .is_err()
+        );
+        assert!(
+            pack_spatial_grid_buffers(&GpuPackRequest {
+                interval_minutes: 1e-18,
+                ..base_req
+            })
+            .is_err()
+        );
+        assert!(
+            pack_spatial_grid_buffers(&GpuPackRequest {
+                end_ms: t_ms + 86_400_000.0 * 400.0,
+                interval_minutes: 1.0,
+                ..base_req
+            })
+            .is_err()
+        );
+
+        // Degenerate 3-point `[A, B, A]` 3D roof ring produces 0 spurious roof/gable triangles (matching CPU).
+        let mut deg_roof_bldg = make_box_building(origin, "deg-roof", [-2.0, -2.0, 2.0, 2.0], 0.0, 5.0);
+        deg_roof_bldg.roof = Some(RoofResult {
+            shape: RoofShape::Gabled,
+            ridge_height: Some(8.0),
+            quality: data_quality(
+                DataQualityLevel::Authoritative,
+                DataSourceRef {
+                    provider: "cityjson".to_string(),
+                    source_id: Some("deg-roof".to_string()),
+                    dataset: None,
+                    version: None,
+                },
+                vec![],
+                vec![],
+            ),
+            faces_3d: vec![vec![vec![
+                vec![origin.lon, origin.lat, 5.0],
+                vec![origin.lon + 0.0001, origin.lat, 8.0],
+                vec![origin.lon, origin.lat, 5.0],
+            ]]],
+        });
+        let deg_scene = Scene {
+            origin: SceneOrigin {
+                lon: origin.lon,
+                lat: origin.lat,
+            },
+            buildings: vec![deg_roof_bldg],
+            vegetation: vec![],
+            terrain: None,
+        };
+        let deg_buf = pack_spatial_grid_buffers(&GpuPackRequest {
+            scene: &deg_scene,
+            ..base_req
+        })
+        .expect("degenerate [A, B, A] roof ring skipped cleanly");
+        assert_eq!(deg_buf.roof_tri_count(), 0);
+
+        // Window straddling deciduous phenology transition across UTC midnight returns DataLimitation for CPU fallback.
+        let straddle_veg = VegetationObstacle {
+            id: "oak-transition".to_string(),
+            geometry: Geometry::Polygon(vec![rect_ring_lon_lat(origin, -3.0, -3.0, 3.0, 3.0)]),
+            base_height: 1.0,
+            top_height: 8.0,
+            transmission: Transmission { direct: 0.2 },
+            phenology: Some(PhenologyWindow {
+                leaf_on_start: 81, // 2024-03-21 (leap year DOY 81)
+                leaf_on_end: 300,
+            }),
+            source: test_source("oak-transition"),
+            kind: None,
+            crown_diameter_metres: None,
+            leaf_type: None,
+            quality: None,
+        };
+        let straddle_scene = Scene {
+            origin: SceneOrigin {
+                lon: origin.lon,
+                lat: origin.lat,
+            },
+            buildings: vec![],
+            vegetation: vec![straddle_veg],
+            terrain: None,
+        };
+        let straddle_err = pack_spatial_grid_buffers(&GpuPackRequest {
+            scene: &straddle_scene,
+            start_ms: utc_ms(2024, 3, 20, 20, 0, 0),
+            end_ms: utc_ms(2024, 3, 21, 6, 0, 0),
+            interval_minutes: 30.0,
+            ..base_req
+        })
+        .unwrap_err();
+        assert_eq!(straddle_err.kind_str(), "data-limitation");
     }
 }

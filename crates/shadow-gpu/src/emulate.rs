@@ -117,21 +117,36 @@ fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Debug, Clone, Copy)]
+struct DemHorizonConfig {
+    cols: u32,
+    rows: u32,
+    flags: u32,
+    e_min: f32,
+    n_min: f32,
+    step_m: f32,
+    march_step_m: f32,
+    max_dist_m: f32,
+    earth_radius_m: f32,
+}
+
 fn is_blocked_by_terrain(
     dem_heights: &[f32],
     obs: [f32; 3],
     ray_dir: [f32; 3],
-    dem_cols: u32,
-    dem_rows: u32,
-    flags: u32,
-    dem_e_min: f32,
-    dem_n_min: f32,
-    dem_step_m: f32,
-    march_step_m: f32,
-    max_dist_m: f32,
-    earth_radius_m: f32,
+    dem: DemHorizonConfig,
 ) -> bool {
+    let DemHorizonConfig {
+        cols: dem_cols,
+        rows: dem_rows,
+        flags,
+        e_min: dem_e_min,
+        n_min: dem_n_min,
+        step_m: dem_step_m,
+        march_step_m,
+        max_dist_m,
+        earth_radius_m,
+    } = dem;
     if dem_cols < 2
         || dem_rows < 2
         || dem_step_m <= 0.0
@@ -316,17 +331,27 @@ fn ray_vs_segment_2d_t(origin: [f32; 2], dir: [f32; 2], a: [f32; 2], b: [f32; 2]
     t.max(0.0)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Debug, Clone, Copy)]
+struct PrismSlice {
+    ring_start: u32,
+    ring_count: u32,
+    base_u: f32,
+    roof_u: f32,
+}
+
 fn ray_vs_prism_hit(
     rings_u32: &[u32],
     verts_f32: &[f32],
     origin: [f32; 3],
     dir: [f32; 3],
-    ring_start: u32,
-    ring_count: u32,
-    base_u: f32,
-    roof_u: f32,
+    prism: PrismSlice,
 ) -> bool {
+    let PrismSlice {
+        ring_start,
+        ring_count,
+        base_u,
+        roof_u,
+    } = prism;
     let o2 = [origin[0], origin[1]];
     let d2 = [dir[0], dir[1]];
 
@@ -441,6 +466,18 @@ pub fn emulate_wgsl_f32(buffers: &GpuGridBuffers) -> GpuGridRawOutput {
     let roof_tris = buffers.roof_tris_binding_f32();
     let dem_heights = buffers.dem_heights_binding_f32();
 
+    let dem_cfg = DemHorizonConfig {
+        cols: dem_cols,
+        rows: dem_rows,
+        flags,
+        e_min: dem_e_min,
+        n_min: dem_n_min,
+        step_m: dem_step_m,
+        march_step_m: terrain_march_step_m,
+        max_dist_m: terrain_max_dist_m,
+        earth_radius_m,
+    };
+
     let n_cells = cell_count as usize;
     let mut direct_sun_hours = Vec::with_capacity(n_cells);
     let mut direct_irradiation_wh_per_m2 = Vec::with_capacity(n_cells);
@@ -457,20 +494,7 @@ pub fn emulate_wgsl_f32(buffers: &GpuGridBuffers) -> GpuGridRawOutput {
             let ray_dir = [ray[0], ray[1], ray[2]];
             let clear_poa_wm2 = ray[3];
 
-            if is_blocked_by_terrain(
-                dem_heights,
-                obs,
-                ray_dir,
-                dem_cols,
-                dem_rows,
-                flags,
-                dem_e_min,
-                dem_n_min,
-                dem_step_m,
-                terrain_march_step_m,
-                terrain_max_dist_m,
-                earth_radius_m,
-            ) {
+            if is_blocked_by_terrain(dem_heights, obs, ray_dir, dem_cfg) {
                 continue;
             }
 
@@ -505,10 +529,12 @@ pub fn emulate_wgsl_f32(buffers: &GpuGridBuffers) -> GpuGridRawOutput {
                     verts,
                     obs,
                     ray_dir,
-                    ring_start,
-                    ring_count,
-                    prism_vals[0],
-                    prism_vals[1],
+                    PrismSlice {
+                        ring_start,
+                        ring_count,
+                        base_u: prism_vals[0],
+                        roof_u: prism_vals[1],
+                    },
                 ) {
                     if is_building != 0 {
                         blocked_by_building = true;

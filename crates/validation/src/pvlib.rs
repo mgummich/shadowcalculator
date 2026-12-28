@@ -33,10 +33,6 @@ const RAD: f64 = 180.0 / PI;
 struct ReferenceCase {
     name: String,
     class: String,
-    #[allow(dead_code)]
-    site: String,
-    #[allow(dead_code)]
-    utc: String,
     latitude_deg: f64,
     longitude_deg: f64,
     timestamp_ms: f64,
@@ -50,8 +46,6 @@ struct ReferenceDataset {
     pvlib_version: String,
     pandas_version: String,
     case_count: usize,
-    #[allow(dead_code)]
-    reference_implementation: String,
     cases: Vec<ReferenceCase>,
 }
 

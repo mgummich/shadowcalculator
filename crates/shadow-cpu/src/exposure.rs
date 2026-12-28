@@ -6,7 +6,9 @@ use crate::visibility::{
     When, observer_position_and_ground, resolve_sun_at_coords, visibility_sample_only,
 };
 use opensun_data_model::{Failure, OpenSunResult, Scene};
-use opensun_solar::{PvSpec, pv_yield_kwh_from_irradiation_wh};
+use opensun_solar::{
+    MAX_TEMPORAL_SAMPLES, MIN_TEMPORAL_INTERVAL_MINUTES, PvSpec, pv_yield_kwh_from_irradiation_wh,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -150,9 +152,11 @@ pub fn point_exposure_in_window(
     terrain: Option<&TerrainInput>,
 ) -> OpenSunResult<Exposure> {
     validate_observer(&request.observer)?;
-    if !request.interval_minutes.is_finite() || request.interval_minutes <= 0.0 {
+    if !request.interval_minutes.is_finite()
+        || request.interval_minutes < MIN_TEMPORAL_INTERVAL_MINUTES
+    {
         return Err(Failure::malformed(format!(
-            "intervalMinutes must be a finite value > 0, got {}",
+            "intervalMinutes must be finite and >= {MIN_TEMPORAL_INTERVAL_MINUTES} min (1 s), got {}",
             request.interval_minutes
         )));
     }
@@ -166,6 +170,13 @@ pub fn point_exposure_in_window(
         return Err(Failure::malformed(format!(
             "end {} is before start {}",
             request.end, request.start
+        )));
+    }
+    let step_ms = request.interval_minutes * 60_000.0;
+    let estimated_samples = ((request.end - request.start) / step_ms).floor() + 1.0;
+    if !estimated_samples.is_finite() || estimated_samples > (MAX_TEMPORAL_SAMPLES as f64) {
+        return Err(Failure::malformed(format!(
+            "temporal window requires {estimated_samples:.0} samples, exceeding maximum {MAX_TEMPORAL_SAMPLES}"
         )));
     }
     let now = request.now.unwrap_or(request.start);
@@ -187,7 +198,6 @@ pub fn point_exposure_in_window(
     )?;
     let svf_pair = (svf.svf_horizontal, svf.svf_surface);
 
-    let step_ms = request.interval_minutes * 60_000.0;
     let half = step_ms / 2.0;
     let dt_hours = request.interval_minutes / 60.0;
 
@@ -207,8 +217,7 @@ pub fn point_exposure_in_window(
     let mut run_start: Option<f64> = None;
     let mut previous = 0.0;
 
-    let mut k: usize = 0;
-    loop {
+    for k in 0..=MAX_TEMPORAL_SAMPLES {
         let t = request.start + ((k as f64) * step_ms).round();
         if t > request.end {
             break;
@@ -251,7 +260,6 @@ pub fn point_exposure_in_window(
                 end: previous + half,
             });
         }
-        k += 1;
     }
     if let Some(rs) = run_start {
         sunny_intervals.push(Interval {
@@ -586,6 +594,35 @@ mod tests {
                     start: 0.0,
                     end: 1000.0,
                     interval_minutes: 0.0,
+                    now: None,
+                },
+                None
+            )
+            .is_err()
+        );
+        // Sub-ULP / sub-second cadence (`1e-18` min) and oversized multi-decade windows fail fast instead of looping.
+        assert!(
+            point_exposure(
+                &scene,
+                &ExposureRequest {
+                    observer: obs,
+                    start: 1_782_000_000_000.0,
+                    end: 1_782_000_060_000.0,
+                    interval_minutes: 1e-18,
+                    now: None,
+                },
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            point_exposure(
+                &scene,
+                &ExposureRequest {
+                    observer: obs,
+                    start: 0.0,
+                    end: 86_400_000.0 * 365.0 * 5.0,
+                    interval_minutes: 1.0,
                     now: None,
                 },
                 None

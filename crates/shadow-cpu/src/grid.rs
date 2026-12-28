@@ -6,11 +6,13 @@ use crate::svf::{SkyViewOptions, sky_view_with_prepared};
 use crate::visibility::{
     ResolvedSun, When, observer_position_and_ground, resolve_sun_at_coords, visibility_sample_only,
 };
+pub use opensun_data_model::MAX_SPATIAL_GRID_CELLS;
 use opensun_data_model::{Failure, OpenSunResult, Scene};
-use opensun_solar::{SurfaceOrientation, surface_normal_enu};
+use opensun_solar::{
+    MAX_TEMPORAL_SAMPLES, MIN_TEMPORAL_INTERVAL_MINUTES, SurfaceOrientation, surface_normal_enu,
+};
 use serde::{Deserialize, Serialize};
 
-pub const MAX_SPATIAL_GRID_CELLS: usize = 4096;
 const FAST_SVF_CELL_THRESHOLD: usize = 256;
 
 /// Geographic WGS84 bounding box in degrees (`south < north`, `west < east`).
@@ -118,9 +120,11 @@ fn validate_grid_request(request: &SpatialGridRequest) -> OpenSunResult<usize> {
             "linke_turbidity must be finite and >= 1, got {tl}"
         )));
     }
-    if !request.interval_minutes.is_finite() || request.interval_minutes <= 0.0 {
+    if !request.interval_minutes.is_finite()
+        || request.interval_minutes < MIN_TEMPORAL_INTERVAL_MINUTES
+    {
         return Err(Failure::malformed(format!(
-            "intervalMinutes must be a finite value > 0, got {}",
+            "intervalMinutes must be finite and >= {MIN_TEMPORAL_INTERVAL_MINUTES} min (1 s), got {}",
             request.interval_minutes
         )));
     }
@@ -134,6 +138,13 @@ fn validate_grid_request(request: &SpatialGridRequest) -> OpenSunResult<usize> {
         return Err(Failure::malformed(format!(
             "end {} is before start {}",
             request.end, request.start
+        )));
+    }
+    let step_ms = request.interval_minutes * 60_000.0;
+    let estimated_samples = ((request.end - request.start) / step_ms).floor() + 1.0;
+    if !estimated_samples.is_finite() || estimated_samples > (MAX_TEMPORAL_SAMPLES as f64) {
+        return Err(Failure::malformed(format!(
+            "temporal window requires {estimated_samples:.0} samples, exceeding maximum {MAX_TEMPORAL_SAMPLES}"
         )));
     }
     Ok(cell_count)
@@ -155,8 +166,7 @@ pub fn spatial_exposure_grid(
     let dt_hours = request.interval_minutes / 60.0;
 
     let mut samples: Vec<ResolvedSun> = Vec::new();
-    let mut k: usize = 0;
-    loop {
+    for k in 0..=MAX_TEMPORAL_SAMPLES {
         let t = request.start + ((k as f64) * step_ms).round();
         if t > request.end {
             break;
@@ -166,7 +176,6 @@ pub fn spatial_exposure_grid(
             center_lat,
             When::Timestamp(t),
         )?);
-        k += 1;
     }
     let sample_count = samples.len();
     let daytime_samples: Vec<ResolvedSun> = samples
@@ -448,6 +457,29 @@ mod tests {
                 &scene,
                 &SpatialGridRequest {
                     interval_minutes: 0.0,
+                    ..req
+                },
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            spatial_exposure_grid(
+                &scene,
+                &SpatialGridRequest {
+                    interval_minutes: 1e-18,
+                    ..req
+                },
+                None
+            )
+            .is_err()
+        );
+        assert!(
+            spatial_exposure_grid(
+                &scene,
+                &SpatialGridRequest {
+                    end: req.start + 86_400_000.0 * 400.0,
+                    interval_minutes: 1.0,
                     ..req
                 },
                 None

@@ -1,4 +1,4 @@
-//! Pure-Rust `web-sys` HUD, MapLibre GL synchronization, Phase 4 controls, and `window.__opensun` seam.
+//! Pure-Rust `web-sys` HUD, MapLibre GL synchronization, analysis controls, and `window.__opensun` seam.
 
 use crate::attribution::build_attribution;
 use crate::bridge::{
@@ -1755,7 +1755,7 @@ fn build_dom_skeleton(doc: &web_sys::Document, root: &web_sys::Element) -> (web_
     click_hint.set_text_content(Some("Or click the map to set the point."));
     let _ = fieldset.append_child(&click_hint);
 
-    // Phase 4: Oriented surface / facade controls AFTER set-point in DOM tab order
+    // Oriented surface / facade controls placed after set-point in DOM tab order
     let surf_wrap = el(doc, "div");
     let _ = surf_wrap.set_attribute("style", "margin-top: 8px;");
     let preset_label = el(doc, "label");
@@ -2095,7 +2095,7 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
         cb.forget();
     }
 
-    // 5. Phase 4 File import (CityJSON / Overture / Overpass JSON)
+    // 5. Provider file import (CityJSON / Overture / Overpass JSON)
     {
         let model = Rc::clone(model_rc);
         let ui_clone = clone_dom_ui(ui);
@@ -2252,7 +2252,7 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
         cb.forget();
     }
 
-    // 8. Phase 4 Oriented surface preset + custom tilt/azimuth controls
+    // 8. Oriented surface preset + custom tilt/azimuth controls
     {
         let model = Rc::clone(model_rc);
         let ui_clone = clone_dom_ui(ui);
@@ -2324,7 +2324,7 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
         cb.forget();
     }
 
-    // 9. Phase 4 Annual summary toggle button
+    // 9. Annual summary toggle button
     {
         let model = Rc::clone(model_rc);
         let ui_clone = clone_dom_ui(ui);
@@ -2368,7 +2368,7 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
         cb.forget();
     }
 
-    // 11. Phase 7 Spatial solar heatmap toggle (WebGPU with automatic CPU parity fallback)
+    // 11. Spatial solar heatmap toggle (WebGPU with automatic CPU parity fallback)
     {
         let model = Rc::clone(model_rc);
         let ui_clone = clone_dom_ui(ui);

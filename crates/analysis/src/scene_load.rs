@@ -581,7 +581,7 @@ fn infer_origin_from_candidates(
     }
 }
 
-/// Phase 4 import boundary: parses a user-supplied CityJSON, Overture GeoJSON/rows, or Overpass JSON
+/// Import boundary: parses a user-supplied CityJSON, Overture GeoJSON/rows, or Overpass JSON
 /// document and either creates a standalone `LoadedScene` or merges/conflates into `existing`.
 pub fn import_provider_json(
     raw_json_text: &str,

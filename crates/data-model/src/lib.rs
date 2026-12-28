@@ -18,6 +18,13 @@ pub use validate::{
 
 use serde::{Deserialize, Serialize};
 
+/// Bare-crown winter direct-beam transmissivity for leafless deciduous canopies
+/// (Konarska et al. 2014, *Agricultural and Forest Meteorology* 184, 247-257).
+pub const LEAF_OFF_TRANSMISSION: f64 = 0.55;
+
+/// Maximum 2D spatial solar grid cells evaluated in a single request (`64 x 64`).
+pub const MAX_SPATIAL_GRID_CELLS: usize = 4096;
+
 /// GeoJSON position: `[lon, lat]` or `[lon, lat, altitude_metres]`, WGS84 degrees.
 pub type Position = Vec<f64>;
 
@@ -195,6 +202,88 @@ pub struct Transmission {
 pub struct PhenologyWindow {
     pub leaf_on_start: u16,
     pub leaf_on_end: u16,
+}
+
+impl PhenologyWindow {
+    /// Evaluate whether `day_of_year` (`1..=366`) falls inside `[leaf_on_start, leaf_on_end)`,
+    /// including Southern-Hemisphere year-wrap windows (`leaf_on_start > leaf_on_end`).
+    pub const fn contains_day(self, day_of_year: u16) -> bool {
+        if self.leaf_on_start == self.leaf_on_end {
+            false
+        } else if self.leaf_on_start < self.leaf_on_end {
+            day_of_year >= self.leaf_on_start && day_of_year < self.leaf_on_end
+        } else {
+            day_of_year >= self.leaf_on_start || day_of_year < self.leaf_on_end
+        }
+    }
+}
+
+/// Evaluate whether `day_of_year` (`1..=366`) falls inside `phenology`.
+pub const fn is_leaf_on_day(phenology: PhenologyWindow, day_of_year: u16) -> bool {
+    phenology.contains_day(day_of_year)
+}
+
+/// Validate finite geographic WGS84 coordinates (`lon` in `[-180, 180]`, `lat` in `[-90, 90]`).
+pub fn validate_lon_lat(lon: f64, lat: f64, prefix: &str) -> OpenSunResult<()> {
+    if !lon.is_finite() || !(-180.0..=180.0).contains(&lon) {
+        return Err(Failure::malformed(format!(
+            "{prefix}.lon must be finite in [-180, 180] degrees, got {lon}"
+        )));
+    }
+    if !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
+        return Err(Failure::malformed(format!(
+            "{prefix}.lat must be finite in [-90, 90] degrees, got {lat}"
+        )));
+    }
+    Ok(())
+}
+
+/// Validate all rings (including interior holes) in `faces_3d`, strip duplicate closing vertices,
+/// skip degenerate `< 3`-vertex outer rings (such as `[A, B, A]`), and report whether any face
+/// carried interior hole rings.
+pub fn extract_roof_outer_rings_positions(
+    faces_3d: &[Vec<Vec<Position>>],
+    default_rel_z: f64,
+) -> OpenSunResult<(Vec<&[Position]>, bool)> {
+    let z_of = |pos: &Position| pos.get(2).copied().unwrap_or(default_rel_z);
+    let mut has_interior_hole = false;
+    let mut outer_rings = Vec::with_capacity(faces_3d.len());
+
+    for face in faces_3d {
+        if face.len() > 1 {
+            has_interior_hole = true;
+        }
+        for ring in face {
+            for pos in ring {
+                if pos.len() < 2
+                    || !pos[0].is_finite()
+                    || !pos[1].is_finite()
+                    || pos.get(2).is_some_and(|z| !z.is_finite())
+                {
+                    return Err(Failure::malformed(
+                        "3D roof face ring contains invalid position",
+                    ));
+                }
+            }
+        }
+        let Some(outer) = face.first() else {
+            continue;
+        };
+        let n = outer.len();
+        if n == 0 {
+            continue;
+        }
+        let closed = n >= 2
+            && outer[n - 1][0] == outer[0][0]
+            && outer[n - 1][1] == outer[0][1]
+            && z_of(&outer[n - 1]) == z_of(&outer[0]);
+        let count = if closed { n - 1 } else { n };
+        if count >= 3 {
+            outer_rings.push(&outer[..count]);
+        }
+    }
+
+    Ok((outer_rings, has_interior_hole))
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

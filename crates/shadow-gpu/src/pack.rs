@@ -1,16 +1,19 @@
 //! Deterministic `f32` storage- and uniform-buffer packer for 2D spatial solar grids.
 
+pub use opensun_data_model::LEAF_OFF_TRANSMISSION;
 use opensun_data_model::{
-    BuildingObstacle, Failure, Footprint, Geometry, OpenSunResult, PhenologyWindow, Position, Scene,
-    VegetationObstacle,
+    BuildingObstacle, Failure, Footprint, Geometry, MAX_SPATIAL_GRID_CELLS, OpenSunResult,
+    Position, Scene, VegetationObstacle, extract_roof_outer_rings_positions, is_leaf_on_day,
+    validate_lon_lat,
 };
 use opensun_geometry::{
     EPS_LENGTH, LonLatDeg, Triangle3, Vec2, Vec3, build_roof_mesh, enu_to_lon_lat, lon_lat_to_enu,
 };
 use opensun_solar::{
-    DEFAULT_LINKE_TURBIDITY, PlaneOfArrayIrradianceInput, SELF_SHADE_COS_EPS, SunPositionInput,
-    SurfaceOrientation, civil_from_days, days_from_civil, plane_of_array_direct_irradiance,
-    surface_cos_incidence, surface_normal_enu, try_get_sun_position,
+    DEFAULT_LINKE_TURBIDITY, MAX_TEMPORAL_SAMPLES, MIN_TEMPORAL_INTERVAL_MINUTES,
+    PlaneOfArrayIrradianceInput, SELF_SHADE_COS_EPS, SunPositionInput, SurfaceOrientation,
+    plane_of_array_direct_irradiance, surface_cos_incidence, surface_normal_enu,
+    try_get_sun_position, utc_day_of_year,
 };
 use opensun_terrain::{
     DEFAULT_MAX_DISTANCE_METRES, DEFAULT_STEP_METRES, EARTH_RADIUS_M, ElevationGrid, FracTile,
@@ -20,10 +23,6 @@ use serde::{Deserialize, Serialize};
 
 /// Direct-beam transmission threshold at or above which a sample counts toward `direct_sun_hours`.
 pub const SUNNY_TRANSMISSION_THRESHOLD_F32: f32 = 0.5;
-
-/// Bare-crown winter direct-beam transmissivity for leafless deciduous canopies
-/// (Konarska et al. 2014, *Agricultural and Forest Meteorology* 184, 247-257).
-pub const LEAF_OFF_TRANSMISSION: f64 = 0.55;
 
 /// Maximum resampled ENU DEM dimension per axis (`256 x 256` texels).
 pub const MAX_RESAMPLED_DEM_DIM: u32 = 256;
@@ -185,33 +184,19 @@ struct RawPrism {
     obstacle_index: u32,
 }
 
-fn validate_lon_lat(lon: f64, lat: f64, label: &str) -> OpenSunResult<()> {
-    if !lon.is_finite() || !(-180.0..=180.0).contains(&lon) {
-        return Err(Failure::malformed(format!(
-            "{label}.lon must be finite in [-180, 180] degrees, got {lon}"
-        )));
-    }
-    if !lat.is_finite() || !(-90.0..=90.0).contains(&lat) {
-        return Err(Failure::malformed(format!(
-            "{label}.lat must be finite in [-90, 90] degrees, got {lat}"
-        )));
-    }
-    Ok(())
-}
-
 fn validate_request(req: &GpuPackRequest<'_>) -> OpenSunResult<(u32, f64, f64)> {
     validate_lon_lat(req.scene.origin.lon, req.scene.origin.lat, "scene.origin")?;
     validate_lon_lat(req.west, req.south, "bbox.southWest")?;
     validate_lon_lat(req.east, req.north, "bbox.northEast")?;
-    if req.south > req.north {
+    if req.south >= req.north {
         return Err(Failure::malformed(format!(
-            "south ({}) must be <= north ({})",
+            "south ({}) must be strictly less than north ({})",
             req.south, req.north
         )));
     }
-    if req.west > req.east {
+    if req.west >= req.east {
         return Err(Failure::malformed(format!(
-            "west ({}) must be <= east ({})",
+            "west ({}) must be strictly less than east ({})",
             req.west, req.east
         )));
     }
@@ -224,9 +209,12 @@ fn validate_request(req: &GpuPackRequest<'_>) -> OpenSunResult<(u32, f64, f64)> 
     let Some(total_cells) = req.cols.checked_mul(req.rows) else {
         return Err(Failure::malformed("grid dimensions overflow usize"));
     };
-    let Ok(cell_count) = u32::try_from(total_cells) else {
-        return Err(Failure::malformed("grid cell count exceeds u32::MAX"));
-    };
+    if total_cells > MAX_SPATIAL_GRID_CELLS {
+        return Err(Failure::malformed(format!(
+            "cols * rows ({total_cells}) exceeds maximum {MAX_SPATIAL_GRID_CELLS}"
+        )));
+    }
+    let cell_count = total_cells as u32;
     if !req.height_above_ground.is_finite() {
         return Err(Failure::malformed(format!(
             "height_above_ground must be finite metres, got {}",
@@ -245,10 +233,17 @@ fn validate_request(req: &GpuPackRequest<'_>) -> OpenSunResult<(u32, f64, f64)> 
             req.end_ms, req.start_ms
         )));
     }
-    if !req.interval_minutes.is_finite() || req.interval_minutes <= 0.0 {
+    if !req.interval_minutes.is_finite() || req.interval_minutes < MIN_TEMPORAL_INTERVAL_MINUTES {
         return Err(Failure::malformed(format!(
-            "interval_minutes must be finite and > 0, got {}",
+            "interval_minutes must be finite and >= {MIN_TEMPORAL_INTERVAL_MINUTES} min (1 s), got {}",
             req.interval_minutes
+        )));
+    }
+    let step_ms = req.interval_minutes * 60_000.0;
+    let estimated_samples = ((req.end_ms - req.start_ms) / step_ms).floor() + 1.0;
+    if !estimated_samples.is_finite() || estimated_samples > (MAX_TEMPORAL_SAMPLES as f64) {
+        return Err(Failure::malformed(format!(
+            "temporal window requires {estimated_samples:.0} samples, exceeding maximum {MAX_TEMPORAL_SAMPLES}"
         )));
     }
     if let Some(surface) = req.surface {
@@ -282,30 +277,6 @@ fn ground_at(terrain: Option<&ElevationGrid>, lon: f64, lat: f64) -> OpenSunResu
     match terrain {
         None => Ok(0.0),
         Some(grid) => sample_elevation(grid, lon, lat),
-    }
-}
-
-fn utc_day_of_year(timestamp_ms: f64) -> u16 {
-    if !timestamp_ms.is_finite() {
-        return 1;
-    }
-    let days_f = (timestamp_ms / 86_400_000.0).floor();
-    if !(-400_000_000.0..=400_000_000.0).contains(&days_f) {
-        return 1;
-    }
-    let days = days_f as i64;
-    let (year, _, _) = civil_from_days(days);
-    let jan1 = days_from_civil(year, 1, 1);
-    (days - jan1 + 1) as u16
-}
-
-fn is_leaf_on_day(phenology: PhenologyWindow, day_of_year: u16) -> bool {
-    if phenology.leaf_on_start == phenology.leaf_on_end {
-        false
-    } else if phenology.leaf_on_start < phenology.leaf_on_end {
-        day_of_year >= phenology.leaf_on_start && day_of_year < phenology.leaf_on_end
-    } else {
-        day_of_year >= phenology.leaf_on_start || day_of_year < phenology.leaf_on_end
     }
 }
 
@@ -348,23 +319,27 @@ fn to_ring_enu(origin: LonLatDeg, positions: &[Position]) -> OpenSunResult<Vec<V
     Ok(ring)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn pack_polygon_rings_to_raw_prism(
-    origin: LonLatDeg,
-    terrain: Option<&ElevationGrid>,
-    rings: &[Vec<Position>],
+#[derive(Debug, Clone, Copy)]
+struct PrismPackSpec {
     base_height: f64,
     top_height: f64,
     transmission: f32,
     is_building: u32,
     obstacle_index: u32,
+}
+
+fn pack_polygon_rings_to_raw_prism(
+    origin: LonLatDeg,
+    terrain: Option<&ElevationGrid>,
+    rings: &[Vec<Position>],
+    spec: PrismPackSpec,
 ) -> OpenSunResult<(RawPrism, f64)> {
     let Some(outer_positions) = rings.first() else {
         return Err(Failure::malformed("polygon without a valid outer ring"));
     };
     if outer_positions.len() < 4 {
         return Err(Failure::malformed("polygon without a valid outer ring"));
-    }
+    };
     let anchor = &outer_positions[0];
     if anchor.len() < 2 || !anchor[0].is_finite() || !anchor[1].is_finite() {
         return Err(Failure::malformed("polygon outer ring anchor is invalid"));
@@ -385,11 +360,11 @@ fn pack_polygon_rings_to_raw_prism(
     Ok((
         RawPrism {
             rings: all_rings,
-            base_u: (ground + base_height) as f32,
-            roof_u: (ground + top_height) as f32,
-            transmission,
-            is_building,
-            obstacle_index,
+            base_u: (ground + spec.base_height) as f32,
+            roof_u: (ground + spec.top_height) as f32,
+            transmission: spec.transmission,
+            is_building: spec.is_building,
+            obstacle_index: spec.obstacle_index,
         },
         ground,
     ))
@@ -448,37 +423,11 @@ fn pack_building_roof_tris(
     let eaves_u = ground_m + building.roof_height;
     let default_rel_z = building.roof_height - building.base_height;
 
-    let mut rings_3d: Vec<Vec<Vec3>> = Vec::with_capacity(roof.faces_3d.len());
-    for face in &roof.faces_3d {
-        for ring in face {
-            for pos in ring {
-                if pos.len() < 2 || !pos[0].is_finite() || !pos[1].is_finite() {
-                    return Err(Failure::malformed("roof faces_3d ring contains invalid position"));
-                }
-                if let Some(&z) = pos.get(2)
-                    && !z.is_finite()
-                {
-                    return Err(Failure::malformed("roof faces_3d ring contains non-finite height"));
-                }
-            }
-        }
-        let Some(outer) = face.first() else {
-            continue;
-        };
-        if outer.len() < 3 {
-            continue;
-        }
-        let n = outer.len();
-        let closed = n >= 4
-            && outer[n - 1][0] == outer[0][0]
-            && outer[n - 1][1] == outer[0][1]
-            && outer[n - 1].get(2) == outer[0].get(2);
-        let count = if closed { n - 1 } else { n };
-        if count < 3 {
-            continue;
-        }
-        let mut ring3 = Vec::with_capacity(count);
-        for pos in &outer[..count] {
+    let (outer_rings, _) = extract_roof_outer_rings_positions(&roof.faces_3d, default_rel_z)?;
+    let mut rings_3d: Vec<Vec<Vec3>> = Vec::with_capacity(outer_rings.len());
+    for outer in outer_rings {
+        let mut ring3 = Vec::with_capacity(outer.len());
+        for pos in outer {
             let enu = lon_lat_to_enu(
                 origin,
                 LonLatDeg {
@@ -591,18 +540,32 @@ fn grid_pixel_resolution_metres(grid: &ElevationGrid, latitude_degrees: f64) -> 
     m_per_px_256 * (256.0 / tile_size)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn resample_dem_to_enu(
+#[derive(Debug, Clone, Copy)]
+struct DemResampleRegion {
     origin: LonLatDeg,
     center_lat: f64,
-    grid: &ElevationGrid,
     cell_e_min: f64,
     cell_e_max: f64,
     cell_n_min: f64,
     cell_n_max: f64,
     march_step_m: f64,
     max_dist_m: f64,
+}
+
+fn resample_dem_to_enu(
+    grid: &ElevationGrid,
+    region: DemResampleRegion,
 ) -> OpenSunResult<ResampledDem> {
+    let DemResampleRegion {
+        origin,
+        center_lat,
+        cell_e_min,
+        cell_e_max,
+        cell_n_min,
+        cell_n_max,
+        march_step_m,
+        max_dist_m,
+    } = region;
     let req_e_min = cell_e_min - max_dist_m;
     let req_e_max = cell_e_max + max_dist_m;
     let req_n_min = cell_n_min - max_dist_m;
@@ -716,8 +679,7 @@ pub fn pack_spatial_grid_buffers(request: &GpuPackRequest<'_>) -> OpenSunResult<
 
     let mut rays_f32 = Vec::new();
     let mut ray_count: u32 = 0;
-    let mut k: usize = 0;
-    loop {
+    for k in 0..=MAX_TEMPORAL_SAMPLES {
         let t_k = request.start_ms + ((k as f64) * step_ms).round();
         if t_k > request.end_ms {
             break;
@@ -755,7 +717,6 @@ pub fn pack_spatial_grid_buffers(request: &GpuPackRequest<'_>) -> OpenSunResult<
                     .ok_or_else(|| Failure::malformed("active ray count exceeds u32::MAX"))?;
             }
         }
-        k += 1;
     }
 
     // 3. Sort buildings & vegetation deterministically by obstacle ID, pack prisms + 3D roof meshes.
@@ -778,19 +739,18 @@ pub fn pack_spatial_grid_buffers(request: &GpuPackRequest<'_>) -> OpenSunResult<
             .checked_add(1)
             .ok_or_else(|| Failure::malformed("obstacle count exceeds u32::MAX"))?;
 
+        let building_spec = PrismPackSpec {
+            base_height: b.base_height,
+            top_height: b.roof_height,
+            transmission: 0.0,
+            is_building: 1,
+            obstacle_index: obs_idx,
+        };
         let mut building_ground: Option<f64> = None;
         match &b.footprint {
             Footprint::Polygon(rings) => {
-                let (prism, g) = pack_polygon_rings_to_raw_prism(
-                    origin,
-                    request.terrain,
-                    rings,
-                    b.base_height,
-                    b.roof_height,
-                    0.0,
-                    1,
-                    obs_idx,
-                )?;
+                let (prism, g) =
+                    pack_polygon_rings_to_raw_prism(origin, request.terrain, rings, building_spec)?;
                 building_ground = Some(g);
                 raw_prisms.push(prism);
             }
@@ -800,11 +760,7 @@ pub fn pack_spatial_grid_buffers(request: &GpuPackRequest<'_>) -> OpenSunResult<
                         origin,
                         request.terrain,
                         rings,
-                        b.base_height,
-                        b.roof_height,
-                        0.0,
-                        1,
-                        obs_idx,
+                        building_spec,
                     )?;
                     if building_ground.is_none() {
                         building_ground = Some(g);
@@ -825,8 +781,18 @@ pub fn pack_spatial_grid_buffers(request: &GpuPackRequest<'_>) -> OpenSunResult<
             .ok_or_else(|| Failure::malformed("roof triangle count exceeds u32::MAX"))?;
     }
 
+    let start_doy = utc_day_of_year(request.start_ms);
+    let end_doy = utc_day_of_year(request.end_ms);
     let mid_ms = 0.5 * (request.start_ms + request.end_ms);
     for (_, v) in sorted_vegetation {
+        if let Some(p) = v.phenology
+            && start_doy != end_doy
+            && is_leaf_on_day(p, start_doy) != is_leaf_on_day(p, end_doy)
+        {
+            return Err(Failure::limitation(
+                "window straddles deciduous phenology transition across UTC midnight; using per-sample CPU reference",
+            ));
+        }
         let eff_transmission = resolve_vegetation_transmission(v, mid_ms);
         if eff_transmission >= 1.0 {
             continue;
@@ -843,11 +809,13 @@ pub fn pack_spatial_grid_buffers(request: &GpuPackRequest<'_>) -> OpenSunResult<
                     origin,
                     request.terrain,
                     rings,
-                    v.base_height,
-                    v.top_height,
-                    trans_f32,
-                    0,
-                    obs_idx,
+                    PrismPackSpec {
+                        base_height: v.base_height,
+                        top_height: v.top_height,
+                        transmission: trans_f32,
+                        is_building: 0,
+                        obstacle_index: obs_idx,
+                    },
                 )?;
                 raw_prisms.push(prism);
             }
@@ -859,17 +827,16 @@ pub fn pack_spatial_grid_buffers(request: &GpuPackRequest<'_>) -> OpenSunResult<
                 next_obstacle_index = next_obstacle_index
                     .checked_add(1)
                     .ok_or_else(|| Failure::malformed("obstacle count exceeds u32::MAX"))?;
+                let veg_spec = PrismPackSpec {
+                    base_height: v.base_height,
+                    top_height: v.top_height,
+                    transmission: trans_f32,
+                    is_building: 0,
+                    obstacle_index: obs_idx,
+                };
                 for rings in polys {
-                    let (prism, _) = pack_polygon_rings_to_raw_prism(
-                        origin,
-                        request.terrain,
-                        rings,
-                        v.base_height,
-                        v.top_height,
-                        trans_f32,
-                        0,
-                        obs_idx,
-                    )?;
+                    let (prism, _) =
+                        pack_polygon_rings_to_raw_prism(origin, request.terrain, rings, veg_spec)?;
                     raw_prisms.push(prism);
                 }
             }
@@ -929,15 +896,17 @@ pub fn pack_spatial_grid_buffers(request: &GpuPackRequest<'_>) -> OpenSunResult<
     let (dem_cols, dem_rows, dem_e_min, dem_n_min, dem_step_m, mut dem_heights_f32, flags) =
         if let Some(grid) = request.terrain {
             let resampled = resample_dem_to_enu(
-                origin,
-                center_lat,
                 grid,
-                cell_e_min,
-                cell_e_max,
-                cell_n_min,
-                cell_n_max,
-                terrain_march_step_m,
-                terrain_max_dist_m,
+                DemResampleRegion {
+                    origin,
+                    center_lat,
+                    cell_e_min,
+                    cell_e_max,
+                    cell_n_min,
+                    cell_n_max,
+                    march_step_m: terrain_march_step_m,
+                    max_dist_m: terrain_max_dist_m,
+                },
             )?;
             (
                 resampled.cols,
