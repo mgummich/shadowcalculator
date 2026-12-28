@@ -2,65 +2,58 @@
 
 ## Phase / Wave
 
-Phase 1 + Phase 2 + Phase 3 + Phase 4 complete in 100% pure Rust + WebAssembly (`Cargo.toml`, 12 crates under `crates/*`, `wasm32-unknown-unknown` frontend `crates/opensun-web`). Legacy TypeScript packages (`packages/*`, `apps/web`, `scripts/*`, `vitest`) deleted. PR #3 (`SECURITY.md`) merged (`34bbfd2`).
+Phases 1–7 complete in 100% pure Rust + WebAssembly (`Cargo.toml`, 13 crates under `crates/*`, `wasm32-unknown-unknown` frontend `crates/opensun-web`, optional W3C WebGPU compute acceleration `crates/shadow-gpu` parity-checked against authoritative `crates/shadow-cpu`). Zero external dependencies added in Phases 5–7 (`28` Cargo crates, `32` audited npm packages, `0` `npm audit` vulnerabilities).
 
 ## IDs / Status / Ownership
 
 | ID | Status | Owner | Files | Evidence |
 | --- | --- | --- | --- | --- |
-| GH-PR3 | VERIFIED | integrator | `SECURITY.md`, `.github/workflows/pages.yml` | PR #3 merged; CI concurrency split (`build` per-ref, `deploy` `pages`) |
-| GH-SEC | VERIFIED | integrator | `Cargo.lock`, `package.json`, `package-lock.json`, `THIRD_PARTY_NOTICES.md` | 104 legacy npm deps removed; `npm audit` 0 vulns; `cargo xtask check-licenses` 0 copyleft/unknown |
-| RS-CORE | VERIFIED | integrator | `crates/{data-model,geometry,solar}` | Pure Rust world model, WGS84 ENU, ray/prism shadows, NREL SPA + `earth_sun_distance_au` |
-| RS-TERRAIN | VERIFIED | builder (`723475b8`) | `crates/terrain` | 49 tests: slippy tiles, Terrarium/Mapbox decode, `BTreeMap` bilinear grid, curvature horizon march, DEM fallback |
-| RS-PROVIDERS | VERIFIED | builder (`9d582dc0`) + integrator | `crates/provider-{osm,overture,cityjson}` | 29 tests: Overpass/OSM, Overture GERS + cross-refs, CityJSON 1.1 LoD + strict CRS/transform validation |
-| P3-IRRAD | VERIFIED | integrator | `crates/solar/src/irradiance.rs` | ICAO pressure ratio, Kasten-Young (1989) air mass, pressure-corrected Ineichen-Perez (2002 + Erratum) GHI & DNI (`bnci_2` cap), POA direct irradiance |
-| P3-SURFACE | VERIFIED | builder (`602e5045`) + integrator | `crates/solar/src/irradiance.rs`, `crates/shadow-cpu/src/visibility.rs` | `SurfaceOrientation` (`tilt_rad`, `azimuth_rad`), `SELF_SHADE_COS_EPS = 1e-12`, `Occlusion::SurfaceSelfShaded` |
-| P3-PHENOLOGY | VERIFIED | builder (`602e5045`) | `crates/shadow-cpu/src/{scene,visibility}.rs` | Half-open `[leaf_on_start, leaf_on_end)` NH + SH wrapped DOY window, Konarska et al. (2014) `0.55` winter bare-crown transmission + limitation |
-| P3-ANNUAL | VERIFIED | builder (`602e5045`) + integrator | `crates/shadow-cpu/src/{exposure,annual}.rs`, `crates/analysis/src/point_analysis.rs` | 12 monthly representative days + 365/366 full-year mode + 4 cardinal days; `analyze_point` 288 interior midpoints == `24.0 h` polar day |
-| P4-IMPORT | VERIFIED | integrator | `crates/analysis/src/scene_load.rs` | `import_provider_json` for CityJSON, Overture GeoJSON/rows, Overpass JSON; lossless `LoadedScene.candidates` cross-provider conflation |
-| P4-WEB | VERIFIED | builder (`fe10f8e9`) + integrator | `crates/opensun-web`, `e2e/phase3-phase4.spec.ts` | `wasm-bindgen`/`web-sys` HUD, MapLibre 3D buildings + vegetation + transmission-weighted shadows, surface presets, annual panel, file import, reduced-motion playback, `?t=` permalink |
-| RS-GATES | VERIFIED | integrator | `crates/xtask` | `check-architecture` (`HashMap`/clock/dep-DAG/stdout guards), `check-licenses` (nested `node_modules`, SPDX allowlist, stale-row guard), `build-web`, `serve`, `verify` (incl. `wasm32` clippy) |
-| RS-VALID | VERIFIED | builder (`eba1430e`) + integrator | `crates/validation` | 35 validation suites: 629 `pvlib` SPA cases, pins, `REF-01..REF-12`, `DQ-01..DQ-12`, `candidate_invariants`, 43-perm conflation, 24x4 sky duality |
-| RS-CRITIC | VERIFIED | critic (`528ab5d6`) | — | Round 1 FAIL (10 defects); all 10 fixed and pinned; Round 2 PASS (0 defects) |
+| PHASES-1-4 | VERIFIED | integrator + builders | `crates/*`, `e2e/*` | Merged on `main` (`c2a6a96`, PR #11); GitHub Pages run `52349547133` green; 0 open issues/PRs/Dependabot alerts |
+| P5-CRS | VERIFIED | builder (`845d9aaa`) | `crates/provider-cityjson/src/{crs,parse,lib}.rs` | 6th-order Krüger Transverse Mercator (`EPSG:25828..=25838` ETRS89/GRS80, `32601..=32660` & `32701..=32760` WGS84 UTM), `< 0.1 mm` round-trip, `[100k, 900k] x [0, 10M]` bounds, provenance assumption |
+| P5-ROOF3D | VERIFIED | integrator + builders (`845d9aaa`, `a01592b2`) | `crates/data-model/src/quality.rs`, `crates/geometry/src/roof3d.rs`, `crates/provider-cityjson/src/parse.rs`, `crates/shadow-cpu/src/{scene,visibility,shadows}.rs` | Surveyed LoD >= 2 `RoofResult.faces_3d`, Newell-plane ear-clipping triangulation, Möller–Trumbore + gable-curtain ray/shadow casting, 12-azimuth 3D duality (`REF-13`) |
+| P5-DEM-DRAPE | VERIFIED | builder (`a01592b2`) | `crates/shadow-cpu/src/shadows.rs` | `ProjectedShadowsOptions.drape_on_terrain`, `<= 25 m` edge subdivision + 24-step ray-vs-DEM bisection (`< 1e-4 m`), analytic upslope `8.00 m` & downslope `13.333 m` verified (`REF-14`) |
+| P6-SVF-GTI-PV | VERIFIED | integrator + builder (`a01592b2`) | `crates/solar/src/irradiance.rs`, `crates/shadow-cpu/src/{svf,visibility,exposure,annual}.rs` | Hemispherical `sky_view_factor` (exact $\sin^2\alpha$ band weights), clear-sky `DHI`, Hay-Davies (1980) anisotropic `GTI` (`GTI == GHI` horizontal closure), NREL PVWatts v5 `kWh/kWp` yield (`REF-15`) |
+| P7-GRID-GPU | VERIFIED | integrator + builders (`a01592b2`, `08b358ad`) | `crates/shadow-cpu/src/grid.rs`, `crates/shadow-gpu/src/{pack,wgsl,emulate,parity,lib}.rs`, `crates/analysis/src/spatial_grid.rs` | 2D `spatial_exposure_grid` (`<= 4096` cells), `SPATIAL_GRID_WGSL` (`@workgroup_size(64)`, 2 uniform + 8 storage buffers), `emulate_wgsl_f32`, `validate_gpu_parity` + automatic CPU fallback (`REF-16`) |
+| P5-7-WEB-E2E | VERIFIED | integrator | `crates/opensun-web/src/{app,bridge,diagnostics,map_geojson}.rs`, `static/maplibre-bridge.js`, `e2e/phase5-phase7.spec.ts` | 3D roof inspector status, SVF/GTI/PV readout, accessible `10x10` spatial heatmap overlay (colour tier + `"Xh"` text label), WebGPU browser bridge + CPU fallback, 34 Playwright E2E scenarios |
+| P5-7-CRITIC | VERIFIED | critic (`528ab5d6`) | `crates/*`, `e2e/*`, `docs/*` | Round 1 surfaced 6 defects (all fixed + regression-tested); Round 2 `PASS` (`0` defects) |
 
 ## Baseline & Verification
 
-- `cargo xtask check-architecture`: PASS (12 crates DAG, no platform/random crates or `HashMap`/`HashSet`/clock reads in core, no `e2e` internal imports).
-- `cargo xtask check-licenses`: PASS (28 Cargo crates + nested `node_modules` packages audited against SPDX permissive allowlist, `THIRD_PARTY_NOTICES.md` exact table match, `maplibre-gl` full license copied).
+- `cargo xtask check-architecture`: PASS (13 crates DAG, no platform/random crates or `HashMap`/`HashSet`/clock reads in core, no `e2e` internal imports).
+- `cargo xtask check-licenses`: PASS (28 Cargo crates + 32 npm packages audited against SPDX allowlist, 0 copyleft/unknown, exact `THIRD_PARTY_NOTICES.md` match).
 - `cargo clippy --workspace --all-targets -- -D warnings` + `cargo clippy --package opensun-web --target wasm32-unknown-unknown -- -D warnings`: 0 warnings.
-- `cargo test --workspace`: 171 Rust unit & validation tests pass, 0 failures.
-- `npm audit`: 0 vulnerabilities (43 E2E/basemap packages).
-- `npm run test:e2e`: 31/31 headless Chromium Playwright scenarios pass (`e2e/{scenarios,verify-scenes,failures,accessibility,interactions,quality,phase3-phase4}.spec.ts`), screenshots inspected.
+- `cargo test --workspace`: 201 Rust unit & scientific validation tests pass, 0 failures.
+- `npm run test:e2e`: 34 headless Chromium Playwright scenarios (`e2e/{scenarios,verify-scenes,failures,accessibility,interactions,quality,phase3-phase4,phase5-phase7}.spec.ts`).
 
 ## Scientific Validation
 
-- **SPA vs `pvlib` 0.15.2 (629 cases)**: max `|d_elevation| = 5.04e-12 deg`, max `|d_azimuth| = 1.38e-11 deg`, max angular separation `1.21e-6 deg` (all <= `0.0005 deg` tolerance). NREL Appendix A.5 worked example within `0.001 deg`.
-- **`REF-01..REF-08`**: analytic shadow reach (`1e-6 m`), ray transition, DEM ridge horizon, determinism, quantization bound, OSM tag hierarchy, polar day/night (`24.0 h` / `0.0 h`), SH azimuth, 519 m DEM shadow datum.
-- **`REF-09..REF-12`**: N/E/S/W vertical facades + 90 deg grazing `SurfaceSelfShaded` + 60 deg tilted roof (`cos = 1.0`) + `tilt = 0` parity; 10 quantitative Ineichen-Perez (2002 + Erratum) pressure-corrected DNI & GHI vectors (`0..6000 m`, `T_L = 1.5..5.5`, `DNI * sin(alt) <= GHI`); deciduous NH `[121, 305)` & SH `[305, 121)` & empty `[150, 150)` phenology; 24x4 sky shadow-visibility duality, 43-permutation conflation invariance, `import_provider_json` order invariance, `+48N` vs `-48S` solstice reversal.
+- **SPA vs `pvlib` 0.15.2 (629 cases)**: max `|d_elevation| = 5.04e-12 deg`, max `|d_azimuth| = 1.38e-11 deg` (`<= 0.0005 deg`).
+- **`REF-01..REF-12`**: Phase 1–4 geometric, DEM datum, Ineichen-Perez pressure-corrected DNI/GHI, oriented facade grazing self-shading, deciduous phenology, 43-permutation conflation, 24x4 sky duality.
+- **`REF-13..REF-16`**:
+  - `REF-13`: 6th-order Krüger UTM/ETRS89 round-trip `< 0.1 mm` across 5 global zones + `EPSG:25832` Munich LoD2 3D gabled roof `9.0 m` ridge shadow & 12-azimuth duality.
+  - `REF-14`: 25% upslope (`8.00 m`) and downslope (`13.333 m`) DEM-draped shadow reach within `< 3 cm` + sloped-ground visibility duality.
+  - `REF-15`: Analytical empty-sky SVF (`1.0` horizontal, `0.5` vertical wall, `(1 + cos 35 deg)/2` tilted), 45 deg circular courtyard SVF `~0.50`, `48.14N` annual PV yield ordering South 35 deg > Horizontal > North 90 deg.
+  - `REF-16`: 10x10 multi-obstacle spatial grid WGSL `f32` parity (`mean_sun_hours_diff < 0.05 h`, `mean_irradiation_rel_diff < 0.01`) + automatic CPU fallback on simulated WebGPU device loss and corrupted GPU output.
 
 ## Performance (Measured)
 
-- Full 171-test Rust workspace execution (incl. 629 `pvlib` cases, 9600-ray duality sweep, 43-permutation conflation, 366-day full-year integration): `< 0.25 s` test binaries.
-- Production WASM bundle (`dist/opensun_web_bg.wasm`, `opt-level = 3`, `lto = "thin"`): `1214.0 KiB` uncompressed, zero JS framework runtime.
+- Full 201-test Rust workspace suite (incl. 629 `pvlib` cases, 3D roof duality, 1296-ray courtyard SVF, 10x10 CPU+WGSL spatial grids): `~1.4 s` debug test binaries.
+- Production WASM bundle (`dist/opensun_web_bg.wasm`, `opt-level = 3`, `lto = "thin"`): `1426.5 KiB` uncompressed, zero JS framework or `wgpu` bloat.
 
 ## Durable Decisions
 
-- CPU Rust crate `opensun-shadow-cpu` is sole scientific reference (`f64`, SI metres/radians, UTC epoch ms, `BTreeMap`/`BTreeSet` determinism).
-- `opensun-solar` owns civil calendar conversions (`is_leap_year`, `days_in_month`, `days_from_civil`, `civil_from_days`), NREL SPA, and pressure-corrected Ineichen-Perez clear-sky DNI/GHI/POA irradiance.
-- `analyze_point` evaluates `288` interior 5-minute solar-day midpoints (`day.start + half ..= day.end - half`) via `point_exposure_in_window`, matching `analyze_annual` integration without double-counting midnight.
-- `LoadedScene.candidates` preserves normalized `BuildingCandidate` provenance across sequential `import_provider_json` merges (`is_part`, `cross_refs`, per-field quality) without lossy obstacle reconstruction.
-- Permalinks use query-relative `?t=...` so subpath deployments (`/shadowcalculator/`) resolve without escaping base path.
-- `opensun-web` uses delegated click handling for building rows and one stored `Closure` for playback interval ticks (zero per-render or per-toggle WASM closure leaks).
+- `opensun-shadow-cpu` (`f64`) remains sole scientific truth; `opensun-shadow-gpu` (`f32` WGSL) is strictly verified against CPU via `validate_gpu_parity` on every spatial grid run, falling back automatically to CPU on any unavailability, error, or tolerance breach.
+- 3D roof faces (`RoofResult.faces_3d`) are populated only from surveyed 3D geometry (CityJSON LoD >= 2 `RoofSurface`, where `AuthoritativeLod` eaves geometry takes rank-5 precedence over `attributes.measuredHeight`) and retained in conflation only when `roof`, `height`, and `footprint` come from the same winning candidate; scalar-only OSM/Overture roof tags never fabricate 3D ridge geometry.
+- CityJSON projected CRS reprojection supports closed-form UTM/ETRS89 (`EPSG:25828..=25838`, `32601..=32660`, `32701..=32760`) with explicit tectonic datum assumption; non-UTM national/compound CRSs fail loudly with `UnsupportedCapability`.
 
 ## Blockers / Known Limitations
 
-- Live Overpass and AWS Terrain Tiles endpoints not hit in automated tests by design (network-free determinism; manual `curl` probes documented in `docs/DEVELOPMENT.md`).
-- CityJSON projected CRS (`EPSG != 4326/4979`, `OGC != CRS84`) rejected explicitly with `Failure::UnsupportedCapability` rather than unverified reprojection.
-- Building shadows extrude flat prisms to `roof_height` (eaves); pitched-roof `ridge_height` recorded in provenance and disclosed in inspector.
-- Planar shadow polygon display projects onto one horizontal datum plane at `Scene.origin` ground elevation (limitation surfaced on DEM scenes; point ray-vs-prism and terrain horizon march use exact 3D heights).
-- Clear-sky irradiance models direct beam under Ineichen-Perez (2002) with Linke turbidity `T_L` (default `3.0`); cloud cover and diffuse sky radiation disclosed as `DataLimitation`.
+- Live Overpass / Terrarium endpoints not queried in offline test suite by design.
+- Non-UTM national grid CRSs (e.g. `EPSG:27700` OSGB36, compound `EPSG:7415`) rejected explicitly with `Failure::UnsupportedCapability`.
+- `spatial_exposure_grid` precomputes solar trajectory at grid bbox center (accurate for urban/district scales `< 10 km`).
+- Clear-sky GTI & PVWatts v5 (`14%` default loss, `0.20` default albedo) model cloud-free radiation; empirical cloud-cover weather data not ingested.
 
 ## Next Action & Minimal Resume Context
 
-- Milestone complete (Phase 1–4 pure Rust/WASM, `R-CRITIC` PASS). Optional future phase: WebGPU compute acceleration validated against `opensun-shadow-cpu`, or verified offline CityJSON projected-CRS datum transformation.
-- Workspace entrypoints: `crates/xtask/src/main.rs` (`cargo xtask verify`), `crates/opensun-web/src/app.rs` (`boot`), `crates/analysis/src/{scene_load,point_analysis,conflate}.rs`, `crates/shadow-cpu/src/{visibility,shadows,exposure,annual}.rs`, `crates/solar/src/{lib,irradiance}.rs`.
+- Milestone complete (`Phases 1–7` verified in pure Rust + WebAssembly + optional WebGPU compute parity, `201` Rust tests + `34/34` Playwright E2E + Critic `PASS`).
+- Entrypoints: `crates/provider-cityjson/src/crs.rs`, `crates/geometry/src/roof3d.rs`, `crates/solar/src/irradiance.rs`, `crates/shadow-cpu/src/{svf,grid,shadows}.rs`, `crates/shadow-gpu/src/{pack,wgsl,emulate,parity}.rs`, `crates/analysis/src/spatial_grid.rs`, `crates/opensun-web/src/app.rs`.

@@ -109,12 +109,15 @@ test("phase 4: importing Overture GeoJSON loads buildings and surfaces both Over
   expect(d.obstacleCount).toBe(1);
 });
 
-test("phase 4: importing projected-CRS CityJSON surfaces unsupported-capability alert cleanly", async ({ page }) => {
-  const projectedCityJson = JSON.stringify({
+test("phase 4: importing unsupported-CRS CityJSON surfaces unsupported-capability alert cleanly", async ({
+  page,
+}) => {
+  // EPSG:27700 (OSGB36 / British National Grid) is outside OpenSun's WGS84 & UTM/ETRS89 CRS support.
+  const unsupportedCityJson = JSON.stringify({
     type: "CityJSON",
     version: "1.1",
-    metadata: { referenceSystem: "https://www.opengis.net/def/crs/EPSG/0/25832" },
-    vertices: [[0, 0, 0]],
+    metadata: { referenceSystem: "https://www.opengis.net/def/crs/EPSG/0/27700" },
+    vertices: [[530000, 180000, 0]],
     CityObjects: {},
   });
 
@@ -124,13 +127,13 @@ test("phase 4: importing projected-CRS CityJSON surfaces unsupported-capability 
     { t: NOON_T, lat: 48.1372, lon: 11.5756, zoom: 17 },
     async (p) => {
       await p.getByTestId("import-provider-file").setInputFiles({
-        name: "projected.city.json",
+        name: "osgb36.city.json",
         mimeType: "application/json",
-        buffer: Buffer.from(projectedCityJson, "utf8"),
+        buffer: Buffer.from(unsupportedCityJson, "utf8"),
       });
       const errAlert = p.getByTestId("import-error");
       await expect(errAlert).toBeVisible();
-      await expect(errAlert).toContainText("EPSG:25832");
+      await expect(errAlert).toContainText("EPSG:27700");
     },
   );
 });

@@ -203,9 +203,11 @@ only needed to regenerate it.
 ## 8. Scene-level reference fixtures
 
 Sections 1–7 cover sun position alone. The geometry, terrain, clear-sky irradiance,
-phenology, and exposure layers are pinned separately by `crates/validation/src/ref_scenes.rs`
-(`REF-01..REF-08`) and `crates/validation/src/ref_phase3_4.rs` (`REF-09..REF-12`), which assert
-hand-derived physical invariants and literature equations rather than snapshots of engine output.
+phenology, 3D LoD2 roofs, geodetic UTM reprojection, SVF/GTI/PVWatts, and CPU/WebGPU spatial-grid
+layers are pinned separately by `crates/validation/src/ref_scenes.rs` (`REF-01..REF-08`),
+`crates/validation/src/ref_phase3_4.rs` (`REF-09..REF-12`), and
+`crates/validation/src/ref_phase5_7.rs` (`REF-13..REF-16`), which assert hand-derived physical
+invariants and literature equations rather than snapshots of engine output.
 
 | ID | Invariant | Asserted value |
 | --- | --- | --- |
@@ -222,6 +224,10 @@ hand-derived physical invariants and literature equations rather than snapshots 
 | REF-10 | Clear-sky Ineichen-Perez (2002 + Erratum) pressure-corrected DNI & POA irradiance obey reference values and physical laws | 10 quantitative DNI & GHI reference vectors across `{0..6000} m` & `T_L` `{1.5, 3.0, 5.5}`, `DNI * sin(alt) <= GHI`, `0 W/m²` at/below horizon, canopy linear scaling, perihelion `< 1 AU <` aphelion, polar-day `analyze_point == 24.0 h` & `analyze_annual` agreement |
 | REF-11 | Deciduous phenology half-open window `[start, end)` & southern-hemisphere wrap | NH `[121, 305)` summer `0.05` shaded vs winter `0.55` bare-crown sunny + Konarska (2014) limitation; SH `[305, 121)` seasonal mirror; empty `[150, 150)` leaf-off |
 | REF-12 | Metamorphic & property invariants across geometry, engine, and conflation | Shadow-visibility duality across 24×4 sky grid, shadow length strict decrease with altitude, 43-permutation multi-provider conflation invariance, `import_provider_json` order-permutation invariance, `+48° N` vs `-48° S` annual solstice reversal |
+| REF-13 | 6th-order Krüger UTM/ETRS89 CityJSON reprojection & 3D LoD2 pitched-roof duality | `< 0.1 mm` forward/inverse round-trip across `EPSG:25832`, `25833`, `32631`, `32756`, `32717`; `EPSG:25832` LoD2 gabled building `9 m` ridge casts `9.0 m` shadow beyond `3 m` eaves + 12-azimuth 3D shadow-visibility duality |
+| REF-14 | Sloped-DEM terrain-draped shadow projection & 3D visibility duality | Closed-form 25% upslope reach `10 / 1.25 = 8.00 m` & 25% downslope reach `10 / 0.75 = 13.333 m` (`< 3 cm`), matching sloped-ground `point_sun_visibility` |
+| REF-15 | Hemispherical Sky View Factor (`SVF`), Hay-Davies `GTI`, & NREL PVWatts v5 yield | Empty horizontal `SVF = 1.0`, vertical wall `SVF = 0.5`, 35° roof `SVF = (1 + cos 35°)/2`, 45° circular courtyard `SVF ≈ cos²(45°) = 0.5`; annual PV specific yield at `48.14° N`: South 35° > Horizontal > North 90° > `50 kWh/kWp` |
+| REF-16 | 2D spatial grid, CPU-vs-WGSL/GPU `f32` parity, & automatic CPU fallback | `EmulatorGpuExecutor` (`SPATIAL_GRID_WGSL` `f32` math) passes `validate_gpu_parity` (`mean_sun_hours_diff < 0.05 h`, `mean_irradiation_rel_diff < 0.01`); simulated device loss & corrupted GPU output both fall back cleanly to exact `f64` CPU reference |
 
 Tolerances: `TOL_M` 1e-6 m and `TOL_HOURS` 1e-9 h are floating-point round-trip only,
 not physics. `TOL_AZIMUTH_DEG` 15° in REF-07 covers the equation of time, since the

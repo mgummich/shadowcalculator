@@ -1,10 +1,12 @@
-//! Deterministic CPU reference engine (`opensun-shadow-cpu`): point visibility, planar shadows,
-//! deciduous phenology, oriented-surface self-shading, clear-sky POA irradiance, daily & annual exposure.
+//! Deterministic CPU reference engine (`opensun-shadow-cpu`): point visibility, planar & terrain-draped shadows,
+//! 3D LoD2 roofs, hemispherical SVF, deciduous phenology, Hay-Davies GTI, PVWatts yield, daily/annual & 2D grid exposure.
 
 pub mod annual;
 pub mod exposure;
+pub mod grid;
 pub mod scene;
 pub mod shadows;
+pub mod svf;
 pub mod visibility;
 
 pub use annual::{
@@ -12,6 +14,10 @@ pub use annual::{
     MonthlyExposureSummary, annual_exposure,
 };
 pub use exposure::{Exposure, ExposureRequest, Interval, point_exposure, point_exposure_in_window};
+pub use grid::{
+    MAX_SPATIAL_GRID_CELLS, SpatialGridBBox, SpatialGridCell, SpatialGridRequest,
+    SpatialGridResult, spatial_exposure_grid,
+};
 pub use scene::{
     LEAF_OFF_TRANSMISSION, Observer, ObstacleClass, PreparedObstacle, PreparedScene, TerrainInput,
     ground_elevation, is_leaf_on_day, prepare_scene, resolve_obstacle_transmission,
@@ -21,6 +27,7 @@ pub use shadows::{
     ObstacleShadow, ProjectedShadowsOptions, SceneShadows, projected_shadows,
     projected_shadows_with_options,
 };
+pub use svf::{SkyViewOptions, SkyViewResult, sky_view_factor};
 pub use visibility::{
     Occlusion, PointVisibility, SUNNY_TRANSMISSION_THRESHOLD, SunAngles, When, observer_position,
     point_sun_visibility, resolve_sun, sun_direction_enu, visibility_at,

@@ -1,10 +1,12 @@
 //! Temporal direct-sun exposure and clear-sky direct POA irradiation over an arbitrary time window.
 
 use crate::scene::{Observer, TerrainInput, prepare_scene, validate_observer};
+use crate::svf::{SkyViewOptions, sky_view_with_prepared};
 use crate::visibility::{
     When, observer_position_and_ground, resolve_sun_at_coords, visibility_sample_only,
 };
 use opensun_data_model::{Failure, OpenSunResult, Scene};
+use opensun_solar::{PvSpec, pv_yield_kwh_from_irradiation_wh};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -41,6 +43,13 @@ pub struct Exposure {
     pub direct_sun_hours: f64,
     pub direct_irradiation_wh_per_m2: f64,
     pub peak_direct_irradiance_wm2: f64,
+    pub sky_view_factor: f64,
+    pub surface_sky_view_factor: f64,
+    pub diffuse_irradiation_wh_per_m2: f64,
+    pub reflected_irradiation_wh_per_m2: f64,
+    pub global_irradiation_wh_per_m2: f64,
+    pub peak_gti_wm2: f64,
+    pub specific_pv_yield_kwh_per_kwp: f64,
     pub interval_minutes: f64,
     pub sample_count: usize,
     pub below_horizon_samples: usize,
@@ -168,6 +177,15 @@ pub fn point_exposure_in_window(
 
     let prepared = prepare_scene(scene, terrain)?;
     let (origin, ground_m) = observer_position_and_ground(scene, &request.observer, terrain)?;
+    let svf = sky_view_with_prepared(
+        &prepared,
+        origin,
+        &request.observer,
+        Some(now),
+        SkyViewOptions::default(),
+        terrain,
+    )?;
+    let svf_pair = (svf.svf_horizontal, svf.svf_surface);
 
     let step_ms = request.interval_minutes * 60_000.0;
     let half = step_ms / 2.0;
@@ -181,7 +199,11 @@ pub fn point_exposure_in_window(
     let mut below_horizon_samples: usize = 0;
     let mut sunny_samples: usize = 0;
     let mut sum_irradiance_wm2 = 0.0;
+    let mut sum_diffuse_wm2 = 0.0;
+    let mut sum_reflected_wm2 = 0.0;
+    let mut sum_gti_wm2 = 0.0;
     let mut peak_direct_irradiance_wm2 = 0.0_f64;
+    let mut peak_gti_wm2 = 0.0_f64;
     let mut run_start: Option<f64> = None;
     let mut previous = 0.0;
 
@@ -206,11 +228,16 @@ pub fn point_exposure_in_window(
             ground_m,
             &request.observer,
             resolved,
+            svf_pair,
             terrain,
         )?;
         collector.record_all(v.limitations);
         sum_irradiance_wm2 += v.direct_irradiance_wm2;
+        sum_diffuse_wm2 += v.diffuse_irradiance_wm2;
+        sum_reflected_wm2 += v.reflected_irradiance_wm2;
+        sum_gti_wm2 += v.gti_wm2;
         peak_direct_irradiance_wm2 = peak_direct_irradiance_wm2.max(v.direct_irradiance_wm2);
+        peak_gti_wm2 = peak_gti_wm2.max(v.gti_wm2);
 
         if v.sunny {
             sunny_samples += 1;
@@ -254,6 +281,7 @@ pub fn point_exposure_in_window(
         ground_m,
         &request.observer,
         now_resolved,
+        svf_pair,
         terrain,
     )?;
     collector.record_instant_all(now_visibility.limitations);
@@ -267,14 +295,29 @@ pub fn point_exposure_in_window(
         .map(|i| i.end)
         .find(|&t| t > now);
 
+    let direct_irradiation_wh_per_m2 = sum_irradiance_wm2 * dt_hours;
+    let diffuse_irradiation_wh_per_m2 = sum_diffuse_wm2 * dt_hours;
+    let reflected_irradiation_wh_per_m2 = sum_reflected_wm2 * dt_hours;
+    let global_irradiation_wh_per_m2 = sum_gti_wm2 * dt_hours;
+    let specific_pv_yield_kwh_per_kwp =
+        pv_yield_kwh_from_irradiation_wh(global_irradiation_wh_per_m2, PvSpec::default())
+            .map_err(Failure::malformed)?;
+
     Ok(Exposure {
         sunny_now: now_visibility.sunny,
         next_sun_transition,
         next_shade_transition,
         sunny_intervals,
         direct_sun_hours: (sunny_samples as f64) * dt_hours,
-        direct_irradiation_wh_per_m2: sum_irradiance_wm2 * dt_hours,
+        direct_irradiation_wh_per_m2,
         peak_direct_irradiance_wm2,
+        sky_view_factor: svf.svf_horizontal,
+        surface_sky_view_factor: svf.svf_surface,
+        diffuse_irradiation_wh_per_m2,
+        reflected_irradiation_wh_per_m2,
+        global_irradiation_wh_per_m2,
+        peak_gti_wm2,
+        specific_pv_yield_kwh_per_kwp,
         interval_minutes: request.interval_minutes,
         sample_count,
         below_horizon_samples,

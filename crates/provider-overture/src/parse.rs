@@ -251,6 +251,7 @@ fn resolve_roof(
             sources: vec![source.clone()],
             assumptions,
         },
+        faces_3d: Vec::new(),
     })
 }
 

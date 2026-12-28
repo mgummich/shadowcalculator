@@ -2,16 +2,20 @@
 
 use crate::exposure::LimitationCollector;
 use crate::scene::{
-    Observer, PreparedScene, TerrainInput, days_from_civil, days_in_month, prepare_scene,
-    validate_observer,
+    Observer, PreparedScene, TerrainInput, days_from_civil, days_in_month, is_leaf_on_day,
+    prepare_scene, utc_day_of_year, validate_observer,
 };
+use crate::svf::{SkyViewOptions, sky_view_with_leaf_mask};
 use crate::visibility::{
     When, observer_position_and_ground, resolve_sun_at_coords, visibility_sample_only,
 };
 use opensun_data_model::{Failure, OpenSunResult, Scene};
 use opensun_geometry::Vec3;
-use opensun_solar::DEFAULT_LINKE_TURBIDITY;
+use opensun_solar::{
+    DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, PvSpec, pv_yield_kwh_from_irradiation_wh,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 const HOUR_MS: f64 = 3_600_000.0;
 const HALF_DAY_MS: f64 = 12.0 * HOUR_MS;
@@ -43,6 +47,9 @@ pub struct MonthlyExposureSummary {
     pub total_direct_sun_hours: f64,
     pub mean_daily_irradiation_wh_per_m2: f64,
     pub total_irradiation_kwh_per_m2: f64,
+    pub mean_daily_global_irradiation_wh_per_m2: f64,
+    pub total_global_irradiation_kwh_per_m2: f64,
+    pub specific_pv_yield_kwh_per_kwp: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -52,6 +59,8 @@ pub struct CardinalDaySummary {
     pub direct_sun_hours: f64,
     pub direct_irradiation_wh_per_m2: f64,
     pub peak_direct_irradiance_wm2: f64,
+    pub global_irradiation_wh_per_m2: f64,
+    pub peak_gti_wm2: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,6 +81,10 @@ pub struct AnnualExposure {
     pub days_evaluated: usize,
     pub annual_direct_sun_hours: f64,
     pub annual_direct_irradiation_kwh_per_m2: f64,
+    pub sky_view_factor: f64,
+    pub surface_sky_view_factor: f64,
+    pub annual_global_irradiation_kwh_per_m2: f64,
+    pub annual_specific_pv_yield_kwh_per_kwp: f64,
     pub months: Vec<MonthlyExposureSummary>,
     pub cardinal_days: CardinalDays,
     pub limitations: Vec<Failure>,
@@ -82,6 +95,8 @@ struct DayMetrics {
     direct_sun_hours: f64,
     direct_irradiation_wh_per_m2: f64,
     peak_direct_irradiance_wm2: f64,
+    global_irradiation_wh_per_m2: f64,
+    peak_gti_wm2: f64,
 }
 
 fn format_date_utc(year: i32, month: u8, day: u8) -> String {
@@ -99,6 +114,7 @@ fn evaluate_solar_day(
     ground_m: f64,
     observer: &Observer,
     terrain: Option<&TerrainInput>,
+    svf_cache: &mut BTreeMap<Vec<bool>, (f64, f64)>,
     year: i32,
     month: u8,
     day: u8,
@@ -111,13 +127,36 @@ fn evaluate_solar_day(
     let start = noon_utc - HALF_DAY_MS;
     let end = noon_utc + HALF_DAY_MS;
 
+    let doy = utc_day_of_year(noon_utc);
+    let leaf_mask: Vec<bool> = prepared
+        .vegetation
+        .iter()
+        .map(|v| v.phenology.is_none_or(|p| is_leaf_on_day(p, doy)))
+        .collect();
+    let day_svf = if let Some(&cached) = svf_cache.get(&leaf_mask) {
+        cached
+    } else {
+        let pair = sky_view_with_leaf_mask(
+            prepared,
+            origin,
+            observer,
+            &leaf_mask,
+            SkyViewOptions::default(),
+            terrain,
+        )?;
+        svf_cache.insert(leaf_mask, pair);
+        pair
+    };
+
     let step_ms = interval_minutes * 60_000.0;
     let half_step_ms = step_ms / 2.0;
     let dt_hours = interval_minutes / 60.0;
 
     let mut sunny_samples: usize = 0;
     let mut sum_irradiance_wm2 = 0.0;
+    let mut sum_gti_wm2 = 0.0;
     let mut peak_direct_irradiance_wm2 = 0.0_f64;
+    let mut peak_gti_wm2 = 0.0_f64;
 
     let mut k: usize = 0;
     loop {
@@ -127,13 +166,23 @@ fn evaluate_solar_day(
         }
         *total_samples += 1;
         let resolved = resolve_sun_at_coords(observer.lon, observer.lat, When::Timestamp(t))?;
-        let v = visibility_sample_only(prepared, origin, ground_m, observer, resolved, terrain)?;
+        let v = visibility_sample_only(
+            prepared,
+            origin,
+            ground_m,
+            observer,
+            resolved,
+            day_svf,
+            terrain,
+        )?;
         collector.record_all(v.limitations);
         if v.sunny {
             sunny_samples += 1;
         }
         sum_irradiance_wm2 += v.direct_irradiance_wm2;
+        sum_gti_wm2 += v.gti_wm2;
         peak_direct_irradiance_wm2 = peak_direct_irradiance_wm2.max(v.direct_irradiance_wm2);
+        peak_gti_wm2 = peak_gti_wm2.max(v.gti_wm2);
         k += 1;
     }
 
@@ -141,6 +190,8 @@ fn evaluate_solar_day(
         direct_sun_hours: (sunny_samples as f64) * dt_hours,
         direct_irradiation_wh_per_m2: sum_irradiance_wm2 * dt_hours,
         peak_direct_irradiance_wm2,
+        global_irradiation_wh_per_m2: sum_gti_wm2 * dt_hours,
+        peak_gti_wm2,
     })
 }
 
@@ -150,6 +201,8 @@ fn to_cardinal_summary(year: i32, month: u8, day: u8, m: DayMetrics) -> Cardinal
         direct_sun_hours: m.direct_sun_hours,
         direct_irradiation_wh_per_m2: m.direct_irradiation_wh_per_m2,
         peak_direct_irradiance_wm2: m.peak_direct_irradiance_wm2,
+        global_irradiation_wh_per_m2: m.global_irradiation_wh_per_m2,
+        peak_gti_wm2: m.peak_gti_wm2,
     }
 }
 
@@ -179,6 +232,8 @@ pub fn annual_exposure(
     let prepared = prepare_scene(scene, terrain)?;
     let (origin, ground_m) = observer_position_and_ground(scene, &request.observer, terrain)?;
 
+    let mut svf_cache: BTreeMap<Vec<bool>, (f64, f64)> = BTreeMap::new();
+
     let mut collector = LimitationCollector::default();
     collector.record_all(prepared.limitations.iter().cloned());
 
@@ -202,6 +257,7 @@ pub fn annual_exposure(
                     ground_m,
                     &request.observer,
                     terrain,
+                    &mut svf_cache,
                     request.year,
                     month,
                     15,
@@ -211,6 +267,10 @@ pub fn annual_exposure(
                 )?;
                 days_evaluated += 1;
                 let total_wh = rep.direct_irradiation_wh_per_m2 * dim_f;
+                let total_global_wh = rep.global_irradiation_wh_per_m2 * dim_f;
+                let specific_pv_yield_kwh_per_kwp =
+                    pv_yield_kwh_from_irradiation_wh(total_global_wh, PvSpec::default())
+                        .map_err(Failure::malformed)?;
                 months.push(MonthlyExposureSummary {
                     month,
                     days_in_month: dim,
@@ -219,6 +279,9 @@ pub fn annual_exposure(
                     total_direct_sun_hours: rep.direct_sun_hours * dim_f,
                     mean_daily_irradiation_wh_per_m2: rep.direct_irradiation_wh_per_m2,
                     total_irradiation_kwh_per_m2: total_wh / 1000.0,
+                    mean_daily_global_irradiation_wh_per_m2: rep.global_irradiation_wh_per_m2,
+                    total_global_irradiation_kwh_per_m2: total_global_wh / 1000.0,
+                    specific_pv_yield_kwh_per_kwp,
                 });
             }
             collector.record(Failure::limitation(
@@ -231,6 +294,7 @@ pub fn annual_exposure(
                 let dim_f = f64::from(dim);
                 let mut month_sun_hours = 0.0;
                 let mut month_wh = 0.0;
+                let mut month_global_wh = 0.0;
                 for day in 1..=dim {
                     let dm = evaluate_solar_day(
                         &prepared,
@@ -238,6 +302,7 @@ pub fn annual_exposure(
                         ground_m,
                         &request.observer,
                         terrain,
+                        &mut svf_cache,
                         request.year,
                         month,
                         day,
@@ -248,6 +313,7 @@ pub fn annual_exposure(
                     days_evaluated += 1;
                     month_sun_hours += dm.direct_sun_hours;
                     month_wh += dm.direct_irradiation_wh_per_m2;
+                    month_global_wh += dm.global_irradiation_wh_per_m2;
 
                     match (month, day) {
                         (3, 20) => spring_metrics = Some(dm),
@@ -257,6 +323,9 @@ pub fn annual_exposure(
                         _ => {}
                     }
                 }
+                let specific_pv_yield_kwh_per_kwp =
+                    pv_yield_kwh_from_irradiation_wh(month_global_wh, PvSpec::default())
+                        .map_err(Failure::malformed)?;
                 months.push(MonthlyExposureSummary {
                     month,
                     days_in_month: dim,
@@ -265,6 +334,9 @@ pub fn annual_exposure(
                     total_direct_sun_hours: month_sun_hours,
                     mean_daily_irradiation_wh_per_m2: month_wh / dim_f,
                     total_irradiation_kwh_per_m2: month_wh / 1000.0,
+                    mean_daily_global_irradiation_wh_per_m2: month_global_wh / dim_f,
+                    total_global_irradiation_kwh_per_m2: month_global_wh / 1000.0,
+                    specific_pv_yield_kwh_per_kwp,
                 });
             }
         }
@@ -279,6 +351,7 @@ pub fn annual_exposure(
                 ground_m,
                 &request.observer,
                 terrain,
+                &mut svf_cache,
                 request.year,
                 month,
                 day,
@@ -302,7 +375,7 @@ pub fn annual_exposure(
         .linke_turbidity
         .unwrap_or(DEFAULT_LINKE_TURBIDITY);
     collector.record(Failure::limitation(format!(
-        "clear-sky direct irradiation uses Ineichen-Perez (2002) with Linke turbidity T_L = {tl:.1}; cloud cover and diffuse sky radiation are not modelled"
+        "clear-sky direct and Hay-Davies diffuse/reflected GTI use Ineichen-Perez (2002) with Linke turbidity T_L = {tl:.1} and ground albedo {DEFAULT_ALBEDO:.2}; cloud cover and weather attenuation are not modelled"
     )));
 
     let annual_direct_sun_hours = months.iter().map(|m| m.total_direct_sun_hours).sum();
@@ -310,6 +383,34 @@ pub fn annual_exposure(
         .iter()
         .map(|m| m.total_irradiation_kwh_per_m2)
         .sum();
+    let annual_global_irradiation_kwh_per_m2: f64 = months
+        .iter()
+        .map(|m| m.total_global_irradiation_kwh_per_m2)
+        .sum();
+    let annual_specific_pv_yield_kwh_per_kwp = pv_yield_kwh_from_irradiation_wh(
+        annual_global_irradiation_kwh_per_m2 * 1000.0,
+        PvSpec::default(),
+    )
+    .map_err(Failure::malformed)?;
+
+    let summary_leaf_mask: Vec<bool> = prepared
+        .vegetation
+        .iter()
+        .map(|v| v.phenology.is_none_or(|p| p.leaf_on_start != p.leaf_on_end))
+        .collect();
+    let (sky_view_factor, surface_sky_view_factor) =
+        if let Some(&cached) = svf_cache.get(&summary_leaf_mask) {
+            cached
+        } else {
+            sky_view_with_leaf_mask(
+                &prepared,
+                origin,
+                &request.observer,
+                &summary_leaf_mask,
+                SkyViewOptions::default(),
+                terrain,
+            )?
+        };
 
     Ok(AnnualExposure {
         year: request.year,
@@ -318,6 +419,10 @@ pub fn annual_exposure(
         days_evaluated,
         annual_direct_sun_hours,
         annual_direct_irradiation_kwh_per_m2,
+        sky_view_factor,
+        surface_sky_view_factor,
+        annual_global_irradiation_kwh_per_m2,
+        annual_specific_pv_yield_kwh_per_kwp,
         months,
         cardinal_days,
         limitations: collector.finish(total_samples),
@@ -435,7 +540,7 @@ mod tests {
         for res in [&rep, &full] {
             assert!(res.limitations.iter().any(|l| {
                 l.detail()
-                    == "clear-sky direct irradiation uses Ineichen-Perez (2002) with Linke turbidity T_L = 3.0; cloud cover and diffuse sky radiation are not modelled"
+                    == "clear-sky direct and Hay-Davies diffuse/reflected GTI use Ineichen-Perez (2002) with Linke turbidity T_L = 3.0 and ground albedo 0.20; cloud cover and weather attenuation are not modelled"
             }));
         }
     }
@@ -679,5 +784,170 @@ mod tests {
         assert!(deciduous.limitations.iter().any(|l| {
             l.detail().contains("Linke turbidity T_L = 3.2")
         }));
+    }
+
+    #[test]
+    fn tilted_south_roof_annual_gti_and_pvwatts_specific_yield_at_48n() {
+        let origin = SceneOrigin {
+            lon: 11.58,
+            lat: 48.14,
+        };
+        let scene = Scene {
+            origin,
+            buildings: vec![],
+            vegetation: vec![],
+            terrain: None,
+        };
+        let south_roof = Observer {
+            lon: origin.lon,
+            lat: origin.lat,
+            height_above_ground: 6.0,
+            surface: Some(SurfaceOrientation {
+                tilt_rad: 20.0 * (PI / 180.0),
+                azimuth_rad: PI,
+            }),
+            linke_turbidity: Some(4.5),
+        };
+
+        let ann = annual_exposure(
+            &scene,
+            &AnnualExposureRequest {
+                observer: south_roof,
+                year: 2024,
+                interval_minutes: 15.0,
+                mode: AnnualSamplingMode::MonthlyRepresentative,
+            },
+            None,
+        )
+        .expect("annual PV yield ok");
+
+        assert_eq!(ann.sky_view_factor, 1.0);
+        assert!(ann.surface_sky_view_factor > 0.90 && ann.surface_sky_view_factor < 1.0);
+        assert!(
+            ann.annual_global_irradiation_kwh_per_m2 > ann.annual_direct_irradiation_kwh_per_m2,
+            "GTI ({}) must exceed direct-only POA ({})",
+            ann.annual_global_irradiation_kwh_per_m2,
+            ann.annual_direct_irradiation_kwh_per_m2
+        );
+        // Clear-sky tilted south roof at 48° N with urban turbidity T_L = 4.5 yields ~1450-1700 kWh/kWp (inside 800..=1800 kWh/kWp).
+        assert!(
+            (800.0..=1800.0).contains(&ann.annual_specific_pv_yield_kwh_per_kwp),
+            "expected reasonable clear-sky PV yield in [800, 1800] kWh/kWp at 48° N, got {}",
+            ann.annual_specific_pv_yield_kwh_per_kwp
+        );
+        let sum_monthly_pv: f64 = ann
+            .months
+            .iter()
+            .map(|m| m.specific_pv_yield_kwh_per_kwp)
+            .sum();
+        assert!((sum_monthly_pv - ann.annual_specific_pv_yield_kwh_per_kwp).abs() < 1e-9);
+        assert!(
+            ann.cardinal_days.summer_solstice.global_irradiation_wh_per_m2
+                > ann.cardinal_days.winter_solstice.global_irradiation_wh_per_m2
+        );
+        assert!(
+            ann.cardinal_days.summer_solstice.peak_gti_wm2
+                > ann.cardinal_days.summer_solstice.peak_direct_irradiance_wm2
+        );
+    }
+
+    #[test]
+    fn staggered_multi_tree_phenology_uses_exact_per_day_svf_mask() {
+        let origin = SceneOrigin {
+            lon: 11.58,
+            lat: 48.14,
+        };
+        // Small early-spring shrub (leaf-on DOY 60..=300) vs massive late-leafing north canopy
+        // (leaf-on DOY 140..=280, outside direct south sun path so it affects diffuse SVF only).
+        let early_shrub = VegetationObstacle {
+            id: "early-shrub".to_string(),
+            geometry: Geometry::Polygon(vec![rect_at(origin, -1.0, 1.0, 20.0, 22.0)]),
+            base_height: 0.0,
+            top_height: 3.0,
+            transmission: Transmission { direct: 0.10 },
+            phenology: Some(PhenologyWindow {
+                leaf_on_start: 60,
+                leaf_on_end: 300,
+            }),
+            source: Source {
+                provider: "test".to_string(),
+                source_id: "v1".to_string(),
+            },
+            kind: None,
+            crown_diameter_metres: None,
+            leaf_type: None,
+            quality: None,
+        };
+        let late_north_canopy = VegetationObstacle {
+            id: "late-canopy".to_string(),
+            geometry: Geometry::Polygon(vec![rect_at(origin, -18.0, 18.0, 2.0, 18.0)]),
+            base_height: 0.0,
+            top_height: 22.0,
+            transmission: Transmission { direct: 0.05 },
+            phenology: Some(PhenologyWindow {
+                leaf_on_start: 140,
+                leaf_on_end: 280,
+            }),
+            source: Source {
+                provider: "test".to_string(),
+                source_id: "v2".to_string(),
+            },
+            kind: None,
+            crown_diameter_metres: None,
+            leaf_type: None,
+            quality: None,
+        };
+        let always_on_canopy = VegetationObstacle {
+            phenology: Some(PhenologyWindow {
+                leaf_on_start: 60,
+                leaf_on_end: 300,
+            }),
+            ..late_north_canopy.clone()
+        };
+
+        let observer = Observer::ground(origin.lon, origin.lat, 1.6);
+        let staggered = annual_exposure(
+            &Scene {
+                origin,
+                buildings: vec![],
+                vegetation: vec![early_shrub.clone(), late_north_canopy],
+                terrain: None,
+            },
+            &AnnualExposureRequest {
+                observer,
+                year: 2024,
+                interval_minutes: 30.0,
+                mode: AnnualSamplingMode::MonthlyRepresentative,
+            },
+            None,
+        )
+        .unwrap();
+
+        let collapsed = annual_exposure(
+            &Scene {
+                origin,
+                buildings: vec![],
+                vegetation: vec![early_shrub, always_on_canopy],
+                terrain: None,
+            },
+            &AnnualExposureRequest {
+                observer,
+                year: 2024,
+                interval_minutes: 30.0,
+                mode: AnnualSamplingMode::MonthlyRepresentative,
+            },
+            None,
+        )
+        .unwrap();
+
+        // April 15 (month index 3, DOY 106): early shrub is leaf-on, late north canopy is still leaf-off (0.75 transmission),
+        // so April diffuse GTI must be strictly higher than if the late north canopy were forced leaf-on!
+        assert!(
+            staggered.months[3].total_global_irradiation_kwh_per_m2
+                > collapsed.months[3].total_global_irradiation_kwh_per_m2 + 0.1,
+            "expected higher April GTI when late north canopy is still leaf-off: {} vs {}",
+            staggered.months[3].total_global_irradiation_kwh_per_m2,
+            collapsed.months[3].total_global_irradiation_kwh_per_m2
+        );
     }
 }

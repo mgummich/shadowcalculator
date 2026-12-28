@@ -5,7 +5,7 @@ use opensun_data_model::{
     BuildingObstacle, DataQualityLevel, Geometry, HeightQuality, SceneOrigin, VegetationObstacle,
 };
 use opensun_geometry::{LonLatDeg, PolygonWithHoles, PrismShadow, ShadowSkipReason, Vec2, enu_to_lon_lat};
-use opensun_shadow_cpu::SceneShadows;
+use opensun_shadow_cpu::{SceneShadows, SpatialGridResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -304,6 +304,66 @@ pub fn shadows_to_geojson(
     )
 }
 
+fn sun_hours_tier(hours: f64) -> &'static str {
+    if hours < 2.0 {
+        "tier-0"
+    } else if hours < 5.0 {
+        "tier-1"
+    } else if hours < 8.0 {
+        "tier-2"
+    } else if hours < 11.0 {
+        "tier-3"
+    } else {
+        "tier-4"
+    }
+}
+
+/// Convert a 2D [`SpatialGridResult`] into closed WGS84 cell polygons with BOTH a colour tier
+/// and a numeric `"Xh"` text label so colour is never the sole information channel.
+pub fn spatial_grid_to_geojson(grid: &SpatialGridResult) -> Value {
+    if grid.cols == 0 || grid.rows == 0 || grid.cells.is_empty() {
+        return empty_feature_collection();
+    }
+    let d_lon = (grid.bbox.east - grid.bbox.west) / (grid.cols as f64);
+    let d_lat = (grid.bbox.north - grid.bbox.south) / (grid.rows as f64);
+    let mut features = Vec::with_capacity(grid.cells.len());
+
+    for cell in &grid.cells {
+        let w0 = grid.bbox.west + (cell.col as f64) * d_lon;
+        let w1 = w0 + d_lon;
+        let s0 = grid.bbox.south + (cell.row as f64) * d_lat;
+        let s1 = s0 + d_lat;
+        features.push(json!({
+            "type": "Feature",
+            "properties": {
+                "col": cell.col,
+                "row": cell.row,
+                "directSunHours": cell.direct_sun_hours,
+                "directIrradiationWh": cell.direct_irradiation_wh_per_m2,
+                "globalIrradiationKwh": cell.global_irradiation_wh_per_m2 / 1000.0,
+                "svf": cell.svf_horizontal,
+                "tier": sun_hours_tier(cell.direct_sun_hours),
+                "label": format!("{:.1}h", cell.direct_sun_hours),
+            },
+            "geometry": {
+                "type": "Polygon",
+                "coordinates": [[
+                    [w0, s0],
+                    [w1, s0],
+                    [w1, s1],
+                    [w0, s1],
+                    [w0, s0],
+                ]],
+            }
+        }));
+    }
+
+    json!({
+        "type": "FeatureCollection",
+        "features": features,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,5 +546,59 @@ mod tests {
         for q in HeightQuality::ALL {
             assert!(arr.contains(&json!(q.as_str())));
         }
+    }
+
+    #[test]
+    fn spatial_grid_geojson_builds_closed_cells_with_tiers_and_text_labels() {
+        use opensun_shadow_cpu::{SpatialGridBBox, SpatialGridCell};
+        let grid = SpatialGridResult {
+            bbox: SpatialGridBBox {
+                south: 48.137,
+                west: 11.575,
+                north: 48.138,
+                east: 11.576,
+            },
+            cols: 2,
+            rows: 1,
+            interval_minutes: 15.0,
+            sample_count: 96,
+            cells: vec![
+                SpatialGridCell {
+                    col: 0,
+                    row: 0,
+                    lon: 11.57525,
+                    lat: 48.1375,
+                    direct_sun_hours: 1.5,
+                    direct_irradiation_wh_per_m2: 900.0,
+                    global_irradiation_wh_per_m2: 1800.0,
+                    svf_horizontal: 0.65,
+                    svf_surface: 0.65,
+                },
+                SpatialGridCell {
+                    col: 1,
+                    row: 0,
+                    lon: 11.57575,
+                    lat: 48.1375,
+                    direct_sun_hours: 12.25,
+                    direct_irradiation_wh_per_m2: 6500.0,
+                    global_irradiation_wh_per_m2: 7400.0,
+                    svf_horizontal: 0.98,
+                    svf_surface: 0.98,
+                },
+            ],
+            min_direct_sun_hours: 1.5,
+            max_direct_sun_hours: 12.25,
+            mean_direct_sun_hours: 6.875,
+            min_global_irradiation_wh_per_m2: 1800.0,
+            max_global_irradiation_wh_per_m2: 7400.0,
+            limitations: Vec::new(),
+        };
+        let fc = spatial_grid_to_geojson(&grid);
+        let feats = fc["features"].as_array().unwrap();
+        assert_eq!(feats.len(), 2);
+        assert_eq!(feats[0]["properties"]["tier"], "tier-0");
+        assert_eq!(feats[0]["properties"]["label"], "1.5h");
+        assert_eq!(feats[1]["properties"]["tier"], "tier-4");
+        assert_eq!(feats[1]["properties"]["label"], "12.2h");
     }
 }

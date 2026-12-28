@@ -331,11 +331,21 @@ fn select_one(
         &ordered,
         |c| c.roof.clone(),
         |r: &RoofResult| {
-            (r.quality.level.rank() as i32) * 2 + if r.shape == RoofShape::Unknown { 0 } else { 1 }
+            (r.quality.level.rank() as i32) * 4
+                + if !r.faces_3d.is_empty() { 2 } else { 0 }
+                + if r.shape == RoofShape::Unknown { 0 } else { 1 }
         },
         trust,
     );
-    let roof = roof_pick.map(|(_, r)| r);
+    let roof = roof_pick.map(|(roof_owner, mut r)| {
+        // Keep surveyed 3D roof faces only when footprint, eaves height, and roof come from the same candidate.
+        if roof_owner.candidate_id != winner.candidate_id
+            || height_owner.candidate_id != winner.candidate_id
+        {
+            r.faces_3d.clear();
+        }
+        r
+    });
 
     let base_height = height_owner.base_height;
     let roof_height = base_height + height.value;

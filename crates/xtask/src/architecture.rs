@@ -37,6 +37,15 @@ fn allowed_graph() -> BTreeMap<&'static str, BTreeSet<&'static str>> {
         ]),
     );
     m.insert(
+        "opensun-shadow-gpu",
+        BTreeSet::from([
+            "opensun-data-model",
+            "opensun-geometry",
+            "opensun-solar",
+            "opensun-terrain",
+        ]),
+    );
+    m.insert(
         "opensun-analysis",
         BTreeSet::from([
             "opensun-data-model",
@@ -45,6 +54,7 @@ fn allowed_graph() -> BTreeMap<&'static str, BTreeSet<&'static str>> {
             "opensun-provider-osm",
             "opensun-provider-overture",
             "opensun-shadow-cpu",
+            "opensun-shadow-gpu",
             "opensun-solar",
             "opensun-terrain",
         ]),
@@ -59,6 +69,7 @@ fn allowed_graph() -> BTreeMap<&'static str, BTreeSet<&'static str>> {
             "opensun-provider-osm",
             "opensun-provider-overture",
             "opensun-shadow-cpu",
+            "opensun-shadow-gpu",
             "opensun-solar",
             "opensun-terrain",
         ]),

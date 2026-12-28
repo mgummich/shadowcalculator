@@ -38,12 +38,14 @@ export type Diagnostics = {
   obstacleCount: number | null;
   terrainStatus: string | null;
   providerFailures: string[] | null;
-  backend: "cpu" | "gpu" | null;
+  backend: "cpu" | "gpu" | "webgpu" | null;
   sun: SunPosition | null;
   queryTimingsMs: Record<string, number> | null;
   analysis: unknown;
   annualAnalysis?: unknown;
+  spatialGrid?: unknown;
   shadowGeoJson: unknown;
+  gridGeoJson?: unknown;
   quality: {
     selectedQuality: unknown;
     terrainModel: string | null;

@@ -11,6 +11,7 @@ opensun-provider-cityjson.workspace = true
 opensun-provider-osm.workspace = true
 opensun-provider-overture.workspace = true
 opensun-shadow-cpu.workspace = true
+opensun-shadow-gpu.workspace = true
 opensun-solar.workspace = true
 opensun-terrain.workspace = true
 serde.workspace = true

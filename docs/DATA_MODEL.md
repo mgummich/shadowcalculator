@@ -382,3 +382,59 @@ boundary, detects CityJSON (`type == "CityJSON"`), Overture (`FeatureCollection`
 Overpass (`elements[]`), validates via the corresponding provider crate, retains the normalized
 `BuildingCandidate` list on `LoadedScene.candidates`, and conflates losslessly across sequential
 multi-provider imports through `conflate_buildings`.
+
+---
+
+# Phase 5–7 — 3D LoD2 roofs, Krüger UTM/ETRS89 CRS, terrain-draped shadows, SVF/GTI/PVWatts, and 2D spatial grids with WebGPU parity
+
+## Geodetic UTM & ETRS89 CityJSON reprojection (`opensun-provider-cityjson::crs`)
+
+In addition to geographic WGS84 (`EPSG:4326`, `EPSG:4979`, `OGC:CRS84`), `parse_cityjson` supports
+verified closed-form 6th-order Krüger (1912) / Karney (2011) Transverse Mercator reprojection for:
+
+- **ETRS89 / UTM zones 28N–38N** (`EPSG:25828..=25838`, GRS80 ellipsoid), recording the explicit
+  provenance assumption on `footprint_quality.assumptions` that ETRS89 is treated as coincident
+  with the WGS84 ensemble (`< 1 m` tectonic offset, IOGP EPSG transform 1149).
+- **WGS 84 / UTM zones 1N–60N & 1S–60S** (`EPSG:32601..=32660`, `EPSG:32701..=32760`).
+
+UTM vertices outside `[100_000, 900_000] m` Easting or `[0, 10_000_000] m` Northing fail at the
+boundary with `Failure::MalformedInput`; unverified national/compound CRSs (`EPSG:27700`,
+`EPSG:7415`, etc.) continue to fail loudly with `Failure::UnsupportedCapability`.
+
+## Surveyed 3D LoD2 roof surfaces & terrain-draped shadows
+
+- `RoofResult.faces_3d` carries surveyed 3D roof surface rings (`[lon, lat, height_above_base_m]`)
+  extracted from pitched CityJSON LoD >= 2 `RoofSurface` boundaries (`ridge_height > eaves`).
+  Scalar-only roof tags from OSM/Overture leave `faces_3d` empty rather than inventing ridge
+  orientations, and `conflate_buildings` retains `faces_3d` only when `roof` and `footprint` share
+  the same winning candidate.
+- `opensun-geometry::roof3d` triangulates 3D roof faces via ear-clipping onto the dominant Newell
+  normal plane, intersects rays via double-sided Möller–Trumbore + vertical gable curtains down to
+  `eaves`, and projects 3D roof shadows with exact shadow-visibility duality.
+- `ProjectedShadowsOptions { drape_on_terrain: true, .. }` subdivides long obstacle edges (`<= 25 m`)
+  and marches/bisects shadow rays onto the bilinear DEM surface (`< 1e-4 m` vertical refinement),
+  falling back to the origin datum plane with a `DataLimitation` only if a ray leaves DEM coverage.
+
+## Hemispherical Sky View Factor (`SVF`), Hay-Davies `GTI`, and NREL PVWatts v5 yield
+
+- `opensun-shadow-cpu::sky_view_factor` integrates upper-hemisphere visibility (`svf_horizontal`,
+  `svf_surface`, `ground_view_factor`) across terrain horizons, 3D buildings/roofs, and seasonal
+  deciduous canopy transmissivity using exact horizontal band weights $\sin^2\alpha_{j+1} - \sin^2\alpha_j$.
+- `opensun-solar::global_tilted_irradiance` derives clear-sky `DHI = max(0, GHI - DNI * sin(alt))`
+  and combines direct POA beam, Hay & Davies (1980) circumsolar diffuse, `svf_surface`-masked
+  isotropic sky diffuse, and shaded-ground albedo reflection (`DEFAULT_ALBEDO = 0.20`) into
+  Global Tilted Irradiance (`GTI`, satisfying horizontal unobstructed closure `GTI == GHI`).
+- `pv_yield_kwh_from_irradiation_wh` computes specific and array PV yield (`kWh/kWp`, NREL PVWatts
+  v5 `14%` default system loss).
+
+## 2D spatial heatmap grid & WebGPU parity (`opensun-shadow-cpu::grid`, `opensun-shadow-gpu`)
+
+- `spatial_exposure_grid` evaluates row-major 2D spatial grids (`<= 4096` cells) of
+  `direct_sun_hours`, `direct_irradiation_wh_per_m2`, `global_irradiation_wh_per_m2`, and
+  `svf_horizontal`.
+- `opensun-shadow-gpu` packs scene prisms, courtyard holes, 3D roof triangles, active sun rays, and
+  resampled ENU DEM heights into 16-byte-aligned `u32`/`f32` uniform and storage buffers for
+  `SPATIAL_GRID_WGSL` (`@workgroup_size(64)`).
+- `opensun-analysis::analyze_spatial_grid` always validates WebGPU output against the authoritative
+  CPU reference via `validate_gpu_parity` (`GpuParityTolerance`), falling back automatically to
+  deterministic CPU values whenever WebGPU is unavailable, errors, or exceeds tolerance.

@@ -82,6 +82,44 @@ export function createMap(
   });
 
   map.on("load", () => {
+    map.addSource("opensun-grid", { type: "geojson", data: EMPTY_FC });
+    map.addLayer({
+      id: "opensun-grid-fill",
+      type: "fill",
+      source: "opensun-grid",
+      layout: { visibility: "none" },
+      paint: {
+        "fill-color": [
+          "match",
+          ["get", "tier"],
+          "tier-0", "#2c5282",
+          "tier-1", "#3182ce",
+          "tier-2", "#38a169",
+          "tier-3", "#d69e2e",
+          "tier-4", "#dd6b20",
+          "#718096",
+        ],
+        "fill-opacity": 0.52,
+        "fill-outline-color": "#1a202c",
+      },
+    });
+    map.addLayer({
+      id: "opensun-grid-label",
+      type: "symbol",
+      source: "opensun-grid",
+      layout: {
+        visibility: "none",
+        "text-field": ["get", "label"],
+        "text-size": 11,
+        "text-font": ["Noto Sans Regular"],
+      },
+      paint: {
+        "text-color": "#111",
+        "text-halo-color": "#fff",
+        "text-halo-width": 1.4,
+      },
+    });
+
     map.addSource("opensun-shadows", { type: "geojson", data: EMPTY_FC });
     map.addLayer({
       id: "opensun-shadows-fill",
@@ -182,6 +220,24 @@ export function setQualityOverlayVisibility(map, visible) {
   if (map.getLayer("opensun-quality-label")) {
     map.setLayoutProperty("opensun-quality-label", "visibility", vis);
   }
+}
+
+export function setGridOverlayVisibility(map, visible) {
+  if (!map) return;
+  const vis = visible ? "visible" : "none";
+  if (map.getLayer("opensun-grid-fill")) {
+    map.setLayoutProperty("opensun-grid-fill", "visibility", vis);
+  }
+  if (map.getLayer("opensun-grid-label")) {
+    map.setLayoutProperty("opensun-grid-label", "visibility", vis);
+  }
+}
+
+export async function getGridSourceData(map) {
+  if (!map) return null;
+  const source = map.getSource("opensun-grid");
+  if (!source) return null;
+  return await source.getData();
 }
 
 export async function getShadowSourceData(map) {
@@ -446,5 +502,151 @@ export async function readFileAsText(file) {
       text: "",
       error: err instanceof Error ? err.message : String(err),
     };
+  }
+}
+
+export async function executeWebGpuSpatialGrid(
+  wgslSource,
+  workgroupCount,
+  cellCount,
+  headerU32,
+  headerF32,
+  cellsF32,
+  raysF32,
+  prismsF32,
+  ringsU32,
+  vertsF32,
+  roofTrisF32,
+  demHeightsF32,
+) {
+  if (typeof navigator === "undefined" || !navigator.gpu) {
+    return {
+      ok: false,
+      outF32: null,
+      error: "WebGPU unavailable (navigator.gpu absent); using CPU reference engine",
+    };
+  }
+
+  const createdBuffers = [];
+  let device = null;
+  try {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) {
+      return {
+        ok: false,
+        outF32: null,
+        error: "WebGPU adapter unavailable; using CPU reference engine",
+      };
+    }
+    device = await adapter.requestDevice();
+
+    const makeUploadBuffer = (typedArray, usage) => {
+      const byteLen = Math.max(16, (typedArray.byteLength + 3) & ~3);
+      const buf = device.createBuffer({
+        size: byteLen,
+        usage,
+        mappedAtCreation: true,
+      });
+      createdBuffers.push(buf);
+      new Uint8Array(buf.getMappedRange()).set(
+        new Uint8Array(typedArray.buffer, typedArray.byteOffset, typedArray.byteLength),
+      );
+      buf.unmap();
+      return buf;
+    };
+
+    const shaderModule = device.createShaderModule({ code: wgslSource });
+    if (typeof shaderModule.getCompilationInfo === "function") {
+      const info = await shaderModule.getCompilationInfo();
+      const errs = info.messages.filter((m) => m.type === "error");
+      if (errs.length > 0) {
+        return {
+          ok: false,
+          outF32: null,
+          error: `WGSL compile error: ${errs.map((m) => m.message).join("; ")}`,
+        };
+      }
+    }
+
+    const b0 = makeUploadBuffer(headerU32, GPUBufferUsage.UNIFORM);
+    const b1 = makeUploadBuffer(headerF32, GPUBufferUsage.UNIFORM);
+    const b2 = makeUploadBuffer(cellsF32, GPUBufferUsage.STORAGE);
+    const b3 = makeUploadBuffer(raysF32, GPUBufferUsage.STORAGE);
+    const b4 = makeUploadBuffer(prismsF32, GPUBufferUsage.STORAGE);
+    const b5 = makeUploadBuffer(ringsU32, GPUBufferUsage.STORAGE);
+    const b6 = makeUploadBuffer(vertsF32, GPUBufferUsage.STORAGE);
+    const b7 = makeUploadBuffer(roofTrisF32, GPUBufferUsage.STORAGE);
+    const b8 = makeUploadBuffer(demHeightsF32, GPUBufferUsage.STORAGE);
+
+    const outByteLen = Math.max(8, cellCount * 8);
+    const outBuf = device.createBuffer({
+      size: outByteLen,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    });
+    createdBuffers.push(outBuf);
+
+    const stagingBuf = device.createBuffer({
+      size: outByteLen,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    createdBuffers.push(stagingBuf);
+
+    const pipeline = await device.createComputePipelineAsync({
+      layout: "auto",
+      compute: { module: shaderModule, entryPoint: "main" },
+    });
+
+    const bindGroup = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: b0 } },
+        { binding: 1, resource: { buffer: b1 } },
+        { binding: 2, resource: { buffer: b2 } },
+        { binding: 3, resource: { buffer: b3 } },
+        { binding: 4, resource: { buffer: b4 } },
+        { binding: 5, resource: { buffer: b5 } },
+        { binding: 6, resource: { buffer: b6 } },
+        { binding: 7, resource: { buffer: b7 } },
+        { binding: 8, resource: { buffer: b8 } },
+        { binding: 9, resource: { buffer: outBuf } },
+      ],
+    });
+
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, bindGroup);
+    pass.dispatchWorkgroups(Math.max(1, workgroupCount));
+    pass.end();
+    encoder.copyBufferToBuffer(outBuf, 0, stagingBuf, 0, cellCount * 8);
+    device.queue.submit([encoder.finish()]);
+
+    await stagingBuf.mapAsync(GPUMapMode.READ);
+    const mapped = stagingBuf.getMappedRange(0, cellCount * 8);
+    const outF32 = new Float32Array(mapped.slice(0));
+    stagingBuf.unmap();
+
+    return { ok: true, outF32, error: null };
+  } catch (err) {
+    return {
+      ok: false,
+      outF32: null,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    for (const buf of createdBuffers) {
+      try {
+        buf.destroy();
+      } catch {
+        // ignore cleanup error
+      }
+    }
+    if (device && typeof device.destroy === "function") {
+      try {
+        device.destroy();
+      } catch {
+        // ignore cleanup error
+      }
+    }
   }
 }

@@ -10,29 +10,34 @@ that model, and the WebAssembly browser UI renders what the engine already decid
 ```text
 crates/provider-osm          Overpass transport trait + OSM building/vegetation parse & validate
 crates/provider-overture     Overture buildings parse & validate + OSM cross-refs
-crates/provider-cityjson     CityJSON 1.1 / LoD2 parse & validate
+crates/provider-cityjson     CityJSON 1.1 / LoD2 3D roof faces + 6th-order Krüger UTM/ETRS89 CRS reprojection
 crates/terrain               DEM tile transport trait + decode, bilinear grid, horizon march, fallback
         |
         v  normalised BuildingCandidate (crates/data-model)
 crates/analysis/conflate.rs  deterministic union-find dedup + field-level selection + conflicts
         |
         v  normalised world model (crates/data-model)
-crates/geometry / solar      pure ENU tangent plane, ray/prism math, NREL SPA, Ineichen-Perez DNI
+crates/geometry / solar      pure ENU tangent plane, 3D roof meshes, NREL SPA, Ineichen DNI/DHI, Hay-Davies GTI
         |
-        v
-crates/shadow-cpu            authoritative CPU engine: visibility, shadows, phenology, POA irradiance,
-                             oriented-surface self-shading, daily & annual exposure
-        |
-        v
-crates/analysis              load_scene, import_provider_json, analyze_point, analyze_annual
-        |
-        v
-crates/opensun-web           wasm32-unknown-unknown UI (web-sys + wasm-bindgen + MapLibre GL bridge)
+        +----------------------------------------------+
+        v                                              v
+crates/shadow-cpu                            crates/shadow-gpu
+authoritative CPU engine: visibility,        f32 storage packer, W3C WebGPU WGSL compute
+3D roofs, DEM-draped shadows, SVF,           shader, deterministic f32 WGSL emulator, and
+phenology, GTI, PVWatts yield, 2D grid       CPU-vs-GPU numerical parity validator
+        |                                              |
+        +----------------------+-----------------------+
+                               v
+crates/analysis              load_scene, import_provider_json, analyze_point,
+                             analyze_annual, analyze_spatial_grid (GPU parity + CPU fallback)
+                               |
+                               v
+crates/opensun-web           wasm32-unknown-unknown UI (web-sys + wasm-bindgen + MapLibre GL + WebGPU bridge)
 ```
 
 Supporting crates:
 
-- `crates/validation` — 629-case `pvlib` SPA verification, `REF-01..REF-12` hand-derived reference
+- `crates/validation` — 629-case `pvlib` SPA verification, `REF-01..REF-16` hand-derived reference
   scenes, `DQ-01..DQ-12` data-quality fixtures, `candidate_invariants`, and metamorphic property tests.
 - `crates/xtask` — mechanical verification gates (`check-architecture`, `check-licenses`),
   WASM bundler (`build-web`), static HTTP server (`serve`), and `verify` runner.
@@ -51,9 +56,10 @@ Dependencies point strictly downward and are enforced mechanically by
 | `opensun-provider-overture` | `data-model` | Overture GERS ids, `sources[]` cross-references, and FeatureCollection/row parsing |
 | `opensun-provider-cityjson` | `data-model` | CityJSON quantised vertex grid, CRS guard, LoD selection, and semantic surfaces |
 | `opensun-terrain` | `data-model`, `geometry` | Terrarium/Mapbox DEM decoding, bilinear sampling, curvature-corrected horizon march, DEM fallback |
-| `opensun-shadow-cpu` | `data-model`, `geometry`, `solar`, `terrain` | Authoritative deterministic reference engine (visibility, shadows, phenology, surface POA, daily & annual exposure) |
-| `opensun-analysis` | `data-model`, `geometry`, `provider-*`, `shadow-cpu`, `solar`, `terrain` | Scene loading, static file import & cross-provider conflation, provenance rollup, solar-day & annual orchestration |
-| `opensun-web` | `analysis`, `data-model`, `geometry`, `shadow-cpu`, `solar`, `terrain` | Browser DOM (`web-sys`), MapLibre GL JS interop, user interaction, and `window.__opensun` E2E diagnostics seam |
+| `opensun-shadow-cpu` | `data-model`, `geometry`, `solar`, `terrain` | Authoritative deterministic reference engine (visibility, 3D LoD2 roofs, terrain-draped shadows, SVF, phenology, Hay-Davies GTI, PVWatts yield, daily/annual/2D-grid exposure) |
+| `opensun-shadow-gpu` | `data-model`, `geometry`, `solar`, `terrain` | Pure-Rust `f32` buffer packer, W3C WebGPU WGSL compute shader, `f32` WGSL reference emulator, and CPU-vs-GPU numerical parity validator |
+| `opensun-analysis` | `data-model`, `geometry`, `provider-*`, `shadow-cpu`, `shadow-gpu`, `solar`, `terrain` | Scene loading, static file import & cross-provider conflation, provenance rollup, solar-day, annual & WebGPU/CPU-parity spatial-grid orchestration |
+| `opensun-web` | `analysis`, `data-model`, `geometry`, `shadow-cpu`, `solar`, `terrain` | Browser DOM (`web-sys`), MapLibre GL JS + WebGPU interop, user interaction, and `window.__opensun` E2E diagnostics seam |
 
 No core crate may depend on `wasm-bindgen`, `web-sys`, `js-sys`, `tokio`, `reqwest`, or `rand`,
 nor read `SystemTime::now` / `Instant::now` (only `opensun-analysis::clock` measures elapsed query

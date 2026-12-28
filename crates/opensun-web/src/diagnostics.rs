@@ -3,7 +3,9 @@
 
 use crate::map_geojson::height_quality_label;
 use crate::params::AppState;
-use opensun_analysis::{AnnualAnalysis, LoadedScene, Occlusion, PointAnalysis, SunAngles};
+use opensun_analysis::{
+    AnnualAnalysis, LoadedScene, Occlusion, PointAnalysis, SpatialGridAnalysis, SunAngles,
+};
 use opensun_data_model::{
     BuildingObstacle, ConflictField, DataQualityLevel, DataSourceRef, HeightMethod, RoofShape,
 };
@@ -121,6 +123,8 @@ pub struct BuildingRoofQualitySummary {
     pub shape: RoofShape,
     pub ridge_height: Option<f64>,
     pub level: DataQualityLevel,
+    pub has_3d_mesh: bool,
+    pub face_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +168,8 @@ pub fn building_quality_summary(b: &BuildingObstacle) -> BuildingQualitySummary 
         shape: r.shape,
         ridge_height: r.ridge_height,
         level: r.quality.level,
+        has_3d_mesh: !r.faces_3d.is_empty(),
+        face_count: r.faces_3d.len(),
     });
     let conflicts = b
         .conflicts
@@ -221,6 +227,8 @@ pub struct Diagnostics {
     pub query_timings_ms: BTreeMap<String, f64>,
     pub analysis: Option<PointAnalysis>,
     pub annual_analysis: Option<AnnualAnalysis>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spatial_grid: Option<SpatialGridAnalysis>,
     pub quality: QualityDiag,
     pub reasons: BTreeMap<String, String>,
 }

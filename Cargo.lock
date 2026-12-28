@@ -72,6 +72,7 @@ dependencies = [
  "opensun-provider-osm",
  "opensun-provider-overture",
  "opensun-shadow-cpu",
+ "opensun-shadow-gpu",
  "opensun-solar",
  "opensun-terrain",
  "serde",
@@ -133,6 +134,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "opensun-shadow-gpu"
+version = "0.1.0"
+dependencies = [
+ "opensun-data-model",
+ "opensun-geometry",
+ "opensun-solar",
+ "opensun-terrain",
+ "serde",
+]
+
+[[package]]
 name = "opensun-solar"
 version = "0.1.0"
 dependencies = [
@@ -159,6 +171,7 @@ dependencies = [
  "opensun-provider-osm",
  "opensun-provider-overture",
  "opensun-shadow-cpu",
+ "opensun-shadow-gpu",
  "opensun-solar",
  "opensun-terrain",
  "serde",

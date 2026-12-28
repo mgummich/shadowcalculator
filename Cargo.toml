@@ -9,6 +9,7 @@ members = [
   "crates/provider-overture",
   "crates/provider-cityjson",
   "crates/shadow-cpu",
+  "crates/shadow-gpu",
   "crates/analysis",
   "crates/validation",
   "crates/opensun-web",
@@ -29,6 +30,7 @@ opensun-provider-osm = { path = "crates/provider-osm" }
 opensun-provider-overture = { path = "crates/provider-overture" }
 opensun-provider-cityjson = { path = "crates/provider-cityjson" }
 opensun-shadow-cpu = { path = "crates/shadow-cpu" }
+opensun-shadow-gpu = { path = "crates/shadow-gpu" }
 opensun-analysis = { path = "crates/analysis" }
 
 serde = { version = "1.0", features = ["derive"] }
