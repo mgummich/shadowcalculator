@@ -11,7 +11,7 @@ cargo test -p opensun-validation ref15       # Run a single scientific reference
 just check                                   # Full local CI gate (fmt --check + lint + workspace tests)
 just docs-check                              # Doctests, examples, rustdoc (-D warnings), Markdown/HTML links
 just build                                   # Build production WASM + MapLibre bundle in dist/
-OPENSUN_E2E_PORT=4185 npm run test:e2e       # Run all 34 headless Chromium Playwright E2E scenarios
+OPENSUN_E2E_PORT=4185 npm run test:e2e       # Run all 37 headless Chromium Playwright E2E scenarios
 ```
 
 ## 2. Stack & Pinned Versions
@@ -26,14 +26,14 @@ Downward dependency DAG enforced mechanically by `cargo xtask check-architecture
 
 - `src/lib.rs` (root `opensun` façade) & `examples/` — Curated public Rust re-exports and runnable usage examples.
 - `crates/data-model` — Authoritative WGS84 world model, `DataQualityResult`, `Failure`, GeoJSON boundary validator.
-- `crates/solar` — NREL SPA, orbital distance, Ineichen-Perez `DNI`/`GHI`/`DHI`, Hay-Davies `GTI`, NREL PVWatts v5 yield.
+- `crates/solar` — NREL SPA, orbital distance, Ineichen-Perez `DNI`/`GHI`/`DHI`, TMY monthly climate calibration, sun-path solstice arcs, Hay-Davies `GTI`, NREL PVWatts v5 yield.
 - `crates/geometry` — WGS84 <-> local metric ENU, polygons-with-holes, 3D LoD2 roof meshes, Möller–Trumbore rays & planar shadows.
 - `crates/terrain` — Terrarium/Mapbox DEM decoding, bilinear grid, curvature/refraction horizon march.
 - `crates/provider-{osm,overture,cityjson}` — Untrusted external geodata parsers & 6th-order Krüger UTM/ETRS89 CRS reprojection.
-- `crates/shadow-cpu` — **Authoritative deterministic `f64` reference engine** (visibility, 3D roofs, DEM-draped shadows, `SVF`, phenology, `GTI`, annual & 2D spatial grids).
+- `crates/shadow-cpu` — **Authoritative deterministic `f64` reference engine** (visibility, 3D roofs, 3D roof/facade solar potential, DEM-draped shadows, `SVF`, phenology, `GTI`, climate-adjusted annual & 2D spatial grids).
 - `crates/shadow-gpu` — Private `f32` buffer packer, W3C WebGPU WGSL compute shader, `f32` emulator, and `validate_gpu_parity`.
-- `crates/analysis` — Multi-provider union-find conflation, scene/import orchestration, and parity-gated GPU->CPU fallback.
-- `crates/opensun-web` — `wasm32-unknown-unknown` UI (`web-sys`), thin JS MapLibre/WebGPU bridge, and `window.__opensun` E2E seam.
+- `crates/analysis` — Multi-provider union-find conflation, Canopy Height Model (`CHM`) & `.obj` 3D sandbox orchestration, PVGIS TMY parser, and parity-gated GPU->CPU fallback.
+- `crates/opensun-web` — `wasm32-unknown-unknown` UI (`web-sys`), WebGL 3D surface layer, Street 3D basemap & Nominatim geocoder, MapLibre/WebGPU bridge, and `window.__opensun` E2E seam.
 - `crates/validation` & `tests/` — `629`-case `pvlib` suite, `REF-01..16`, `DQ-01..12`, Rust integration tests, and Playwright E2E (`tests/e2e/`).
 - `crates/xtask` — Architecture DAG, SPDX license audit, WASM bundler, and local static HTTP server.
 

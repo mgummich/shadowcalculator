@@ -58,6 +58,310 @@ export function getCapturedRejections() {
 
 const EMPTY_FC = { type: "FeatureCollection", features: [] };
 
+function convertLonLatAltToMercatorF32(rawF32) {
+  if (!rawF32 || rawF32.length < 7 || !window.maplibregl?.MercatorCoordinate) {
+    return new Float32Array(0);
+  }
+  const out = new Float32Array(rawF32.length);
+  for (let i = 0; i + 6 < rawF32.length; i += 7) {
+    const mc = window.maplibregl.MercatorCoordinate.fromLngLat(
+      [rawF32[i], rawF32[i + 1]],
+      rawF32[i + 2],
+    );
+    out[i] = mc.x;
+    out[i + 1] = mc.y;
+    out[i + 2] = mc.z;
+    out[i + 3] = rawF32[i + 3];
+    out[i + 4] = rawF32[i + 4];
+    out[i + 5] = rawF32[i + 5];
+    out[i + 6] = rawF32[i + 6];
+  }
+  return out;
+}
+
+function createSurface3dCustomLayer(state) {
+  let program = null;
+  let buffer = null;
+  let posLoc = -1;
+  let colorLoc = -1;
+  let matrixLoc = null;
+
+  return {
+    id: "opensun-3d-surfaces",
+    type: "custom",
+    renderingMode: "3d",
+    onAdd(_map, gl) {
+      try {
+        const vs = gl.createShader(gl.VERTEX_SHADER);
+        gl.shaderSource(
+          vs,
+          "attribute vec3 a_pos; attribute vec4 a_color; uniform mat4 u_matrix; varying vec4 v_color; void main() { gl_Position = u_matrix * vec4(a_pos, 1.0); v_color = a_color; }",
+        );
+        gl.compileShader(vs);
+        const fs = gl.createShader(gl.FRAGMENT_SHADER);
+        gl.shaderSource(
+          fs,
+          "precision mediump float; varying vec4 v_color; void main() { gl_FragColor = v_color; }",
+        );
+        gl.compileShader(fs);
+        if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS) || !gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+          return;
+        }
+        const prog = gl.createProgram();
+        gl.attachShader(prog, vs);
+        gl.attachShader(prog, fs);
+        gl.linkProgram(prog);
+        if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+          return;
+        }
+        program = prog;
+        posLoc = gl.getAttribLocation(prog, "a_pos");
+        colorLoc = gl.getAttribLocation(prog, "a_color");
+        matrixLoc = gl.getUniformLocation(prog, "u_matrix");
+        buffer = gl.createBuffer();
+      } catch {
+        program = null;
+      }
+    },
+    render(gl, args) {
+      if (!state.surface3dVisible || !program || !buffer) return;
+      const verts = state.surface3dMercatorF32;
+      if (!verts || verts.length < 21) return;
+      const mat =
+        args?.defaultProjectionData?.mainMatrix ??
+        args?.modelViewProjectionMatrix ??
+        args;
+      if (!mat || mat.length !== 16) return;
+      try {
+        gl.useProgram(program);
+        gl.uniformMatrix4fv(matrixLoc, false, mat);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        if (state.surface3dDirty) {
+          gl.bufferData(gl.ARRAY_BUFFER, verts, gl.DYNAMIC_DRAW);
+          state.surface3dDirty = false;
+        }
+        const stride = 7 * 4;
+        if (posLoc >= 0) {
+          gl.enableVertexAttribArray(posLoc);
+          gl.vertexAttribPointer(posLoc, 3, gl.FLOAT, false, stride, 0);
+        }
+        if (colorLoc >= 0) {
+          gl.enableVertexAttribArray(colorLoc);
+          gl.vertexAttribPointer(colorLoc, 4, gl.FLOAT, false, stride, 3 * 4);
+        }
+        gl.enable(gl.DEPTH_TEST);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.drawArrays(gl.TRIANGLES, 0, Math.floor(verts.length / 7));
+      } catch {
+        // never disrupt MapLibre render loop on fallback drivers
+      }
+    },
+  };
+}
+
+function installOpenSunLayers(map) {
+  const st = map.__opensunState;
+  if (!st || map.getSource("opensun-buildings")) return;
+
+  map.addSource("opensun-grid", { type: "geojson", data: st.sources["opensun-grid"] ?? EMPTY_FC });
+  map.addLayer({
+    id: "opensun-grid-fill",
+    type: "fill",
+    source: "opensun-grid",
+    layout: { visibility: st.gridVisible ? "visible" : "none" },
+    paint: {
+      "fill-color": [
+        "match",
+        ["get", "tier"],
+        "tier-0", "#2c5282",
+        "tier-1", "#3182ce",
+        "tier-2", "#38a169",
+        "tier-3", "#d69e2e",
+        "tier-4", "#dd6b20",
+        "#718096",
+      ],
+      "fill-opacity": 0.52,
+      "fill-outline-color": "#1a202c",
+    },
+  });
+  map.addLayer({
+    id: "opensun-grid-label",
+    type: "symbol",
+    source: "opensun-grid",
+    layout: {
+      visibility: st.gridVisible ? "visible" : "none",
+      "text-field": ["get", "label"],
+      "text-size": 11,
+      "text-font": ["Noto Sans Regular"],
+    },
+    paint: {
+      "text-color": "#111",
+      "text-halo-color": "#fff",
+      "text-halo-width": 1.4,
+    },
+  });
+
+  map.addSource("opensun-shadows", { type: "geojson", data: st.sources["opensun-shadows"] ?? EMPTY_FC });
+  map.addLayer({
+    id: "opensun-shadows-fill",
+    type: "fill",
+    source: "opensun-shadows",
+    paint: {
+      "fill-color": "#1a202c",
+      "fill-opacity": ["coalesce", ["get", "opacity"], 0.35],
+    },
+  });
+
+  map.addSource("opensun-buildings", { type: "geojson", data: st.sources["opensun-buildings"] ?? EMPTY_FC });
+  map.addLayer({
+    id: "opensun-buildings-fill",
+    type: "fill-extrusion",
+    source: "opensun-buildings",
+    paint: {
+      "fill-extrusion-base": ["get", "baseHeight"],
+      "fill-extrusion-height": ["get", "roofHeight"],
+      "fill-extrusion-opacity": 0.85,
+      "fill-extrusion-color": st.heightQualityColorMatch,
+    },
+  });
+
+  map.addSource("opensun-vegetation", { type: "geojson", data: st.sources["opensun-vegetation"] ?? EMPTY_FC });
+  map.addLayer({
+    id: "opensun-vegetation-fill",
+    type: "fill-extrusion",
+    source: "opensun-vegetation",
+    paint: {
+      "fill-extrusion-color": "#2f855a",
+      "fill-extrusion-base": ["get", "baseHeight"],
+      "fill-extrusion-height": ["get", "topHeight"],
+      "fill-extrusion-opacity": 0.7,
+    },
+  });
+
+  map.addLayer(createSurface3dCustomLayer(st));
+
+  map.addSource("opensun-surface-solar", {
+    type: "geojson",
+    data: st.sources["opensun-surface-solar"] ?? EMPTY_FC,
+  });
+  map.addLayer({
+    id: "opensun-surface-solar-label",
+    type: "symbol",
+    source: "opensun-surface-solar",
+    layout: {
+      visibility: st.surfaceLabelsVisible ? "visible" : "none",
+      "text-field": ["get", "label"],
+      "text-size": 11,
+      "text-font": ["Noto Sans Regular"],
+    },
+    paint: {
+      "text-color": "#111",
+      "text-halo-color": "#fff",
+      "text-halo-width": 1.4,
+    },
+  });
+
+  map.addSource("opensun-sunpath", { type: "geojson", data: st.sources["opensun-sunpath"] ?? EMPTY_FC });
+  map.addLayer({
+    id: "opensun-sunpath-line",
+    type: "line",
+    source: "opensun-sunpath",
+    filter: ["==", ["geometry-type"], "LineString"],
+    layout: { visibility: st.sunPathVisible ? "visible" : "none" },
+    paint: {
+      "line-color": [
+        "match",
+        ["get", "kind"],
+        "active", "#d97706",
+        "summer", "#dc2626",
+        "winter", "#2563eb",
+        "ray", "#f59e0b",
+        "#64748b",
+      ],
+      "line-width": [
+        "match",
+        ["get", "kind"],
+        "active", 3.0,
+        "ray", 2.2,
+        1.5,
+      ],
+    },
+  });
+  map.addLayer({
+    id: "opensun-sunpath-label",
+    type: "symbol",
+    source: "opensun-sunpath",
+    filter: ["==", ["geometry-type"], "Point"],
+    layout: {
+      visibility: st.sunPathVisible ? "visible" : "none",
+      "text-field": ["get", "label"],
+      "text-size": 13,
+      "text-font": ["Noto Sans Regular"],
+    },
+    paint: {
+      "text-color": "#0f172a",
+      "text-halo-color": "#fff",
+      "text-halo-width": 1.6,
+    },
+  });
+
+  map.addSource("opensun-quality", { type: "geojson", data: st.sources["opensun-quality"] ?? EMPTY_FC });
+  map.addLayer({
+    id: "opensun-quality-fill",
+    type: "fill-extrusion",
+    source: "opensun-quality",
+    layout: { visibility: st.qualityVisible ? "visible" : "none" },
+    paint: {
+      "fill-extrusion-base": ["get", "roofHeight"],
+      "fill-extrusion-height": ["+", ["get", "roofHeight"], 1.5],
+      "fill-extrusion-color": st.qualityClassColorMatch,
+      "fill-extrusion-opacity": 0.95,
+    },
+  });
+  map.addLayer({
+    id: "opensun-quality-label",
+    type: "symbol",
+    source: "opensun-quality",
+    layout: {
+      visibility: st.qualityVisible ? "visible" : "none",
+      "text-field": ["get", "qualityLabel"],
+      "text-size": 14,
+      "text-font": ["Noto Sans Regular"],
+    },
+    paint: {
+      "text-color": "#111",
+      "text-halo-color": "#fff",
+      "text-halo-width": 1.5,
+    },
+  });
+
+  if (st.terrain3dEnabled) {
+    applyTerrain3dToStyle(map, true);
+  }
+}
+
+function applyTerrain3dToStyle(map, enabled) {
+  try {
+    if (enabled) {
+      if (!map.getSource("opensun-terrain-dem")) {
+        map.addSource("opensun-terrain-dem", {
+          type: "raster-dem",
+          tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+          encoding: "terrarium",
+          tileSize: 256,
+          maxzoom: 14,
+        });
+      }
+      map.setTerrain({ source: "opensun-terrain-dem", exaggeration: 1.0 });
+    } else if (typeof map.setTerrain === "function") {
+      map.setTerrain(null);
+    }
+  } catch {
+    // ignore if offline or style still transitioning
+  }
+}
+
 export function createMap(
   container,
   styleUrl,
@@ -81,113 +385,38 @@ export function createMap(
     fadeDuration: 0,
   });
 
+  map.__opensunState = {
+    styleUrl,
+    heightQualityColorMatch,
+    qualityClassColorMatch,
+    sources: {},
+    qualityVisible: false,
+    gridVisible: false,
+    sunPathVisible: false,
+    surfaceLabelsVisible: false,
+    surface3dVisible: true,
+    surface3dMercatorF32: new Float32Array(0),
+    surface3dDirty: false,
+    terrain3dEnabled: false,
+  };
+
   map.on("load", () => {
-    map.addSource("opensun-grid", { type: "geojson", data: EMPTY_FC });
-    map.addLayer({
-      id: "opensun-grid-fill",
-      type: "fill",
-      source: "opensun-grid",
-      layout: { visibility: "none" },
-      paint: {
-        "fill-color": [
-          "match",
-          ["get", "tier"],
-          "tier-0", "#2c5282",
-          "tier-1", "#3182ce",
-          "tier-2", "#38a169",
-          "tier-3", "#d69e2e",
-          "tier-4", "#dd6b20",
-          "#718096",
-        ],
-        "fill-opacity": 0.52,
-        "fill-outline-color": "#1a202c",
-      },
-    });
-    map.addLayer({
-      id: "opensun-grid-label",
-      type: "symbol",
-      source: "opensun-grid",
-      layout: {
-        visibility: "none",
-        "text-field": ["get", "label"],
-        "text-size": 11,
-        "text-font": ["Noto Sans Regular"],
-      },
-      paint: {
-        "text-color": "#111",
-        "text-halo-color": "#fff",
-        "text-halo-width": 1.4,
-      },
-    });
-
-    map.addSource("opensun-shadows", { type: "geojson", data: EMPTY_FC });
-    map.addLayer({
-      id: "opensun-shadows-fill",
-      type: "fill",
-      source: "opensun-shadows",
-      paint: {
-        "fill-color": "#1a202c",
-        "fill-opacity": ["coalesce", ["get", "opacity"], 0.35],
-      },
-    });
-
-    map.addSource("opensun-buildings", { type: "geojson", data: EMPTY_FC });
-    map.addLayer({
-      id: "opensun-buildings-fill",
-      type: "fill-extrusion",
-      source: "opensun-buildings",
-      paint: {
-        "fill-extrusion-base": ["get", "baseHeight"],
-        "fill-extrusion-height": ["get", "roofHeight"],
-        "fill-extrusion-opacity": 0.85,
-        "fill-extrusion-color": heightQualityColorMatch,
-      },
-    });
-
-    map.addSource("opensun-vegetation", { type: "geojson", data: EMPTY_FC });
-    map.addLayer({
-      id: "opensun-vegetation-fill",
-      type: "fill-extrusion",
-      source: "opensun-vegetation",
-      paint: {
-        "fill-extrusion-color": "#2f855a",
-        "fill-extrusion-base": ["get", "baseHeight"],
-        "fill-extrusion-height": ["get", "topHeight"],
-        "fill-extrusion-opacity": 0.7,
-      },
-    });
-
-    map.addSource("opensun-quality", { type: "geojson", data: EMPTY_FC });
-    map.addLayer({
-      id: "opensun-quality-fill",
-      type: "fill-extrusion",
-      source: "opensun-quality",
-      layout: { visibility: "none" },
-      paint: {
-        "fill-extrusion-base": ["get", "roofHeight"],
-        "fill-extrusion-height": ["+", ["get", "roofHeight"], 1.5],
-        "fill-extrusion-color": qualityClassColorMatch,
-        "fill-extrusion-opacity": 0.95,
-      },
-    });
-    map.addLayer({
-      id: "opensun-quality-label",
-      type: "symbol",
-      source: "opensun-quality",
-      layout: {
-        visibility: "none",
-        "text-field": ["get", "qualityLabel"],
-        "text-size": 14,
-        "text-font": ["Noto Sans Regular"],
-      },
-      paint: {
-        "text-color": "#111",
-        "text-halo-color": "#fff",
-        "text-halo-width": 1.5,
-      },
-    });
-
+    installOpenSunLayers(map);
     onLoad();
+  });
+
+  map.on("style.load", () => {
+    installOpenSunLayers(map);
+  });
+
+  map.on("error", (e) => {
+    if (e && e.sourceId === "opensun-terrain-dem" && typeof map.setTerrain === "function") {
+      try {
+        map.setTerrain(null);
+      } catch {
+        // ignore cleanup race
+      }
+    }
   });
 
   map.on("click", (e) => {
@@ -206,13 +435,18 @@ export function createMap(
 
 export function setSourceData(map, sourceId, geojsonJson) {
   if (!map) return;
+  const parsed = JSON.parse(geojsonJson);
+  if (map.__opensunState) {
+    map.__opensunState.sources[sourceId] = parsed;
+  }
   const source = map.getSource(sourceId);
   if (!source) return;
-  source.setData(JSON.parse(geojsonJson));
+  source.setData(parsed);
 }
 
 export function setQualityOverlayVisibility(map, visible) {
   if (!map) return;
+  if (map.__opensunState) map.__opensunState.qualityVisible = Boolean(visible);
   const vis = visible ? "visible" : "none";
   if (map.getLayer("opensun-quality-fill")) {
     map.setLayoutProperty("opensun-quality-fill", "visibility", vis);
@@ -224,12 +458,58 @@ export function setQualityOverlayVisibility(map, visible) {
 
 export function setGridOverlayVisibility(map, visible) {
   if (!map) return;
+  if (map.__opensunState) map.__opensunState.gridVisible = Boolean(visible);
   const vis = visible ? "visible" : "none";
   if (map.getLayer("opensun-grid-fill")) {
     map.setLayoutProperty("opensun-grid-fill", "visibility", vis);
   }
   if (map.getLayer("opensun-grid-label")) {
     map.setLayoutProperty("opensun-grid-label", "visibility", vis);
+  }
+}
+
+export function setSunPathOverlayVisibility(map, visible) {
+  if (!map) return;
+  if (map.__opensunState) map.__opensunState.sunPathVisible = Boolean(visible);
+  const vis = visible ? "visible" : "none";
+  if (map.getLayer("opensun-sunpath-line")) {
+    map.setLayoutProperty("opensun-sunpath-line", "visibility", vis);
+  }
+  if (map.getLayer("opensun-sunpath-label")) {
+    map.setLayoutProperty("opensun-sunpath-label", "visibility", vis);
+  }
+}
+
+export function setSurfaceSolarLabelsVisibility(map, visible) {
+  if (!map) return;
+  if (map.__opensunState) map.__opensunState.surfaceLabelsVisible = Boolean(visible);
+  const vis = visible ? "visible" : "none";
+  if (map.getLayer("opensun-surface-solar-label")) {
+    map.setLayoutProperty("opensun-surface-solar-label", "visibility", vis);
+  }
+}
+
+export function setSurface3dOverlay(map, visible, verticesF32) {
+  if (!map || !map.__opensunState) return;
+  map.__opensunState.surface3dVisible = Boolean(visible);
+  map.__opensunState.surface3dMercatorF32 = convertLonLatAltToMercatorF32(verticesF32);
+  map.__opensunState.surface3dDirty = true;
+  map.triggerRepaint();
+}
+
+export function setBasemapStyle(map, styleUrl) {
+  if (!map || !map.__opensunState) return;
+  if (map.__opensunState.styleUrl === styleUrl) return;
+  map.__opensunState.styleUrl = styleUrl;
+  map.setStyle(styleUrl);
+}
+
+export function setTerrain3d(map, enabled, pitchDeg) {
+  if (!map || !map.__opensunState) return;
+  map.__opensunState.terrain3dEnabled = Boolean(enabled);
+  applyTerrain3dToStyle(map, Boolean(enabled));
+  if (Number.isFinite(pitchDeg)) {
+    map.easeTo({ pitch: pitchDeg, duration: 0 });
   }
 }
 

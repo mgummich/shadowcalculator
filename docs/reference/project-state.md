@@ -18,6 +18,7 @@ Phases 1–7 complete in 100% pure Rust + WebAssembly (`Cargo.toml`, 13 crates u
 | P5-7-CRITIC | VERIFIED | critic (`528ab5d6`) | `crates/*`, `tests/e2e/*`, `docs/*` | Round 1 surfaced 6 defects (all fixed + regression-tested); Round 2 `PASS` (`0` defects) |
 | OSS-BLUEPRINT | VERIFIED | integrator | `justfile`, `.github/*`, `src/lib.rs`, `examples/*`, `tests/*`, `docs/*` | Standardized `justfile` interface, Diátaxis `docs/` + `adr/` + `assets/` + `llms.txt`, root `opensun` library façade, runnable `examples/solar_shadow_gti.rs`, Cargo `benches/`, black-box `tests/`, and CI doc-rot guardrails |
 | PERF-SIMPLIFY | VERIFIED | integrator | `crates/solar/*`, `crates/shadow-cpu/*`, `crates/analysis/*`, `crates/opensun-web/*`, `crates/xtask/*` | Flat binary `ObstacleBvh`, tile-cached `TileSampler`, centralized `PreparedClearSkyGti`, stateless `PreparedScene` reuse (`analyze_point_with_prepared`), and hardened `xtask serve` (`431` header bounds) |
+| SHADOWMAP-PARITY | VERIFIED | integrator | `crates/solar/src/{climate,sun_path}.rs`, `crates/shadow-cpu/src/{surface_solar,annual}.rs`, `crates/analysis/src/{climate,surface_solar,canopy,sandbox}.rs`, `crates/opensun-web/*`, `tests/e2e/shadowmap-parity.spec.ts` | Street 3D basemap + 3D terrain + viewport auto-stream, WebGL 3D roof/facade solar potential, Nominatim search + local timezone + 3D sun-path dome, CHM canopy + open catalogs, Digital Twin Sandbox + `.obj` import, and EU JRC PVGIS TMY calibration |
 
 ## Baseline & Verification
 
@@ -25,7 +26,7 @@ Phases 1–7 complete in 100% pure Rust + WebAssembly (`Cargo.toml`, 13 crates u
 - `cargo xtask check-licenses`: PASS (Cargo crates + npm packages audited against SPDX allowlist, 0 copyleft/unknown, exact `docs/reference/third-party-notices.md` match).
 - `cargo clippy --workspace --all-targets -- -D warnings` + `cargo clippy --package opensun-web --target wasm32-unknown-unknown -- -D warnings`: 0 warnings.
 - `cargo test --workspace`: All Rust unit, scientific validation, doctest, example, and integration tests pass, 0 failures.
-- `npm run test:e2e`: 34 headless Chromium Playwright scenarios (`tests/e2e/{scenarios,verify-scenes,failures,accessibility,interactions,quality,phase3-phase4,phase5-phase7}.spec.ts`).
+- `npm run test:e2e`: 37 headless Chromium Playwright scenarios (`tests/e2e/{scenarios,verify-scenes,failures,accessibility,interactions,quality,phase3-phase4,phase5-phase7,shadowmap-parity}.spec.ts`).
 
 ## Scientific Validation
 
@@ -54,7 +55,7 @@ Phases 1–7 complete in 100% pure Rust + WebAssembly (`Cargo.toml`, 13 crates u
 - Live Overpass / Terrarium endpoints not queried in offline test suite by design.
 - Non-UTM national grid CRSs (e.g. `EPSG:27700` OSGB36, compound `EPSG:7415`) rejected explicitly with `Failure::UnsupportedCapability`.
 - `spatial_exposure_grid` precomputes solar trajectory at grid bbox center (accurate for urban/district scales `< 10 km`).
-- Clear-sky GTI & PVWatts v5 (`14%` default loss, `0.20` default albedo) model cloud-free radiation; empirical cloud-cover weather data not ingested.
+- Clear-sky GTI & PVWatts v5 (`14%` default loss, `0.20` default albedo) model cloud-free radiation by default; optional EU JRC PVGIS (`MRcalc` / TMY) monthly horizontal & diffuse calibration adjusts annual beam and diffuse totals when loaded.
 
 ## Next Action & Minimal Resume Context
 

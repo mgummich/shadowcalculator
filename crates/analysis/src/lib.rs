@@ -1,13 +1,19 @@
 //! Scene orchestration, multi-provider conflation, static import, point & annual analysis (`opensun-analysis`).
 
+pub mod canopy;
+pub mod climate;
 pub mod clock;
 pub mod conflate;
 pub mod footprint_overlap;
 pub mod geo;
 pub mod point_analysis;
+pub mod sandbox;
 pub mod scene_load;
 pub mod spatial_grid;
+pub mod surface_solar;
 
+pub use canopy::{CANOPY_LABEL, CANOPY_LICENCE, CANOPY_PROVIDER_ID, import_canopy_json};
+pub use climate::parse_pvgis_monthly_json;
 #[cfg(not(target_arch = "wasm32"))]
 pub use clock::StdClock;
 pub use clock::{Clock, ZeroClock};
@@ -21,7 +27,12 @@ pub use footprint_overlap::{
 pub use geo::{AnalysisBBox, SolarDay, bbox_around, solar_day_window};
 pub use point_analysis::{
     AnalysisTimingsMs, AnnualAnalysis, AnnualAnalysisRequest, PointAnalysis, PointAnalysisRequest,
-    analyze_annual, analyze_annual_with_prepared, analyze_point, analyze_point_with_prepared,
+    analyze_annual, analyze_annual_with_climate, analyze_annual_with_prepared, analyze_point,
+    analyze_point_with_prepared,
+};
+pub use sandbox::{
+    SANDBOX_LABEL, SANDBOX_PROVIDER_ID, SandboxBuildingSpec, SandboxTreeSpec, add_sandbox_building,
+    add_sandbox_tree, import_obj_massing, override_building_height, remove_scene_obstacle,
 };
 pub use scene_load::{
     BUILDINGS_LABEL, BUILDINGS_LICENCE, CITYJSON_LABEL, CITYJSON_LICENCE, CITYJSON_URL,
@@ -33,17 +44,20 @@ pub use spatial_grid::{
     EmulatorGpuExecutor, GpuGridExecutor, SpatialGridAnalysis, SpatialGridAnalysisRequest,
     analyze_spatial_grid,
 };
+pub use surface_solar::{SurfaceSolarAnalysis, SurfaceSolarAnalysisRequest, analyze_surface_solar};
 
 // Re-export shadow-cpu, shadow-gpu, and transport trait types used by UI callers so UI need not couple providers directly.
 pub use opensun_provider_osm::{OverpassFetchError, OverpassRawResponse, OverpassTransport};
 pub use opensun_shadow_cpu::{
-    AnnualExposure, AnnualSamplingMode, CardinalDaySummary, CardinalDays, Exposure,
-    ExposureRequest, Interval, MonthlyExposureSummary, Observer, ObstacleClass, Occlusion,
-    PointVisibility, PreparedScene, ProjectedShadowsOptions, SkyViewOptions, SkyViewResult,
-    SpatialGridBBox, SpatialGridCell, SpatialGridRequest, SpatialGridResult, SunAngles,
-    TerrainInput, When, annual_exposure_with_prepared, point_visibility_and_exposure_with_prepared,
-    prepare_scene, projected_shadows_from_prepared, projected_shadows_with_options,
-    sky_view_factor, spatial_exposure_grid,
+    AnnualExposure, AnnualSamplingMode, BuildingSolarSummary, CardinalDaySummary, CardinalDays,
+    Exposure, ExposureRequest, Interval, MonthlyExposureSummary, Observer, ObstacleClass,
+    Occlusion, PointVisibility, PreparedScene, ProjectedShadowsOptions, SceneSurfaceSolarResult,
+    SkyViewOptions, SkyViewResult, SpatialGridBBox, SpatialGridCell, SpatialGridRequest,
+    SpatialGridResult, SunAngles, SurfaceFacetKind, SurfaceFacetSolar, SurfaceSolarRequest,
+    TerrainInput, When, annual_exposure_with_climate, annual_exposure_with_prepared,
+    evaluate_surface_solar, point_visibility_and_exposure_with_prepared, prepare_scene,
+    projected_shadows_from_prepared, projected_shadows_with_options, sky_view_factor,
+    spatial_exposure_grid,
 };
 pub use opensun_shadow_gpu::{
     ComputeBackend, GpuGridBuffers, GpuGridRawOutput, GpuParityReport, GpuParityTolerance,

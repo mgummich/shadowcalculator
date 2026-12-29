@@ -8,9 +8,12 @@
 //!  - `altitude` is RADIANS above the geometric horizon, GEOMETRIC (no refraction).
 //!  - `earth_sun_distance_au` is astronomical units (AU) from VSOP87 R0..R4.
 
+pub mod climate;
 pub mod irradiance;
 pub mod spa_tables;
+pub mod sun_path;
 
+pub use climate::{MonthlyClimateProfile, MonthlyIrradiationObservation};
 pub use irradiance::{
     ClearSkyDniInput, DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, DEFAULT_PV_SYSTEM_LOSS,
     GlobalTiltedIrradiance, GlobalTiltedIrradianceInput, HORIZONTAL_SURFACE,
@@ -21,6 +24,7 @@ pub use irradiance::{
     plane_of_array_direct_irradiance, pressure_ratio_from_elevation,
     pv_yield_kwh_from_irradiation_wh, surface_cos_incidence, surface_normal_enu,
 };
+pub use sun_path::{SunPathDayArc, SunPathDiagram, SunPathSample, compute_sun_path_diagram};
 
 use serde::{Deserialize, Serialize};
 use spa_tables::{

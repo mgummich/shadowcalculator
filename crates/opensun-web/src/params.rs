@@ -560,6 +560,69 @@ pub fn resolve_surface_orientation(tilt_deg: f64, azimuth_deg: f64) -> Option<Su
     })
 }
 
+/// Timezone display mode for human-facing HUD local-time readouts (internal engine remains UTC).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeDisplayZone {
+    SolarByLongitude,
+    FixedOffsetMinutes(i32),
+}
+
+impl TimeDisplayZone {
+    pub const PRESETS: [(&'static str, &'static str); 9] = [
+        ("solar", "Local solar time (by longitude)"),
+        ("0", "UTC (+00:00)"),
+        ("60", "CET / UTC+01:00"),
+        ("120", "CEST / UTC+02:00"),
+        ("-300", "EST / UTC-05:00"),
+        ("-240", "EDT / UTC-04:00"),
+        ("-480", "PST / UTC-08:00"),
+        ("540", "JST / UTC+09:00"),
+        ("600", "AEST / UTC+10:00"),
+    ];
+
+    pub fn parse(raw: &str) -> Self {
+        if raw == "solar" {
+            Self::SolarByLongitude
+        } else if let Ok(mins) = raw.parse::<i32>() {
+            Self::FixedOffsetMinutes(mins.clamp(-840, 840))
+        } else {
+            Self::SolarByLongitude
+        }
+    }
+
+    pub fn effective_offset_minutes(self, lon: f64) -> i32 {
+        match self {
+            Self::SolarByLongitude => ((lon.clamp(-180.0, 180.0) / 15.0) * 60.0).round() as i32,
+            Self::FixedOffsetMinutes(m) => m,
+        }
+    }
+}
+
+/// Format UTC epoch milliseconds at `offset_minutes` as `HH:MM`.
+pub fn format_offset_hhmm(timestamp_ms: f64, offset_minutes: i32) -> String {
+    let shifted = timestamp_ms + f64::from(offset_minutes) * 60_000.0;
+    let (_, _, _, hour, minute, _, _) = decompose_utc_ms(shifted);
+    format!("{hour:02}:{minute:02}")
+}
+
+/// Format human-readable local solar or civil time readout alongside its explicit `UTC±HH:MM` offset.
+pub fn format_local_time_readout(timestamp_ms: f64, lon: f64, zone: TimeDisplayZone) -> String {
+    let mins = zone.effective_offset_minutes(lon);
+    let shifted = timestamp_ms + f64::from(mins) * 60_000.0;
+    let (year, month, day, hour, minute, _, _) = decompose_utc_ms(shifted);
+    let sign = if mins >= 0 { '+' } else { '-' };
+    let abs = mins.unsigned_abs();
+    let oh = abs / 60;
+    let om = abs % 60;
+    let prefix = match zone {
+        TimeDisplayZone::SolarByLongitude => "Local solar",
+        TimeDisplayZone::FixedOffsetMinutes(_) => "Local civil",
+    };
+    format!(
+        "{prefix}: {year:04}-{month:02}-{day:02} {hour:02}:{minute:02} (UTC{sign}{oh:02}:{om:02})"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

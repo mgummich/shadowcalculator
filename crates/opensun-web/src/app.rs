@@ -1,19 +1,25 @@
 //! Pure-Rust `web-sys` HUD, MapLibre GL synchronization, analysis controls, and `window.__opensun` seam.
 
-use crate::attribution::build_attribution;
+use crate::attribution::build_attribution_with_basemap;
 use crate::bridge::{
     BrowserDemTransport, BrowserGpuExecutor, BrowserOverpassTransport, PerformanceClock,
-    canDecodeImages, createMap, flyToCenter, getCamera, getCapturedErrors, getCapturedRejections,
-    getGridSourceData, getShadowSourceData, js_bool, js_f64, js_f64_vec, js_string,
-    js_string_array, queryRenderedFeatureCount, readFileAsText, registerDiagnosticsCallbacks,
-    sampleFrames, setGridOverlayVisibility, setQualityOverlayVisibility, setSourceData,
-    waitForPaint,
+    canDecodeImages, createMap, fetchTextWithTimeout, flyToCenter, getCamera, getCapturedErrors,
+    getCapturedRejections, getGridSourceData, getShadowSourceData, js_bool, js_f64, js_f64_vec,
+    js_string, js_string_array, queryRenderedFeatureCount, readFileAsText,
+    registerDiagnosticsCallbacks, sampleFrames, setBasemapStyle, setGridOverlayVisibility,
+    setQualityOverlayVisibility, setSourceData, setSunPathOverlayVisibility, setSurface3dOverlay,
+    setSurfaceSolarLabelsVisibility, setTerrain3d, waitForPaint,
+};
+use crate::catalog::{
+    CatalogPreset, build_pvgis_mrcalc_url, is_canopy_json_payload, is_wavefront_obj_payload,
+    resolve_catalog_url,
 };
 use crate::diagnostics::{
     CameraDiag, Diagnostics, MapDiag, QualityDiag, SunPositionDiag, build_frame_sample,
     building_quality_summary, compute_sun_position_diag, level_text, occlusion_text,
     source_ref_text, to_sun_position_diag,
 };
+use crate::geocoder::{GeocoderHit, build_nominatim_search_url, parse_geocoder_json};
 use crate::map_geojson::{
     QualityClass, ShadowSkippedCount, buildings_quality_to_geojson, buildings_to_geojson,
     empty_feature_collection, height_quality_color, height_quality_color_match_expr,
@@ -21,22 +27,31 @@ use crate::map_geojson::{
     spatial_grid_to_geojson, vegetation_to_geojson,
 };
 use crate::params::{
-    AppState, Center, SurfacePreset, build_permalink_href, fmt_bound, fmt_clean_f64, fmt_date,
-    fmt_datetime_local_utc, fmt_time, format_iso8601_utc, parse_datetime_local_utc,
-    parse_params_with_fallback, resolve_surface_orientation,
+    AppState, Center, SurfacePreset, TimeDisplayZone, build_permalink_href, fmt_bound,
+    fmt_clean_f64, fmt_date, fmt_datetime_local_utc, fmt_time, format_iso8601_utc,
+    format_local_time_readout, parse_datetime_local_utc, parse_params_with_fallback,
+    resolve_surface_orientation,
 };
+use crate::sun_path_geojson::{format_sun_path_summary, sun_path_to_geojson};
+use crate::surface_meshes::{pack_surface_3d_webgl_vertices, surface_solar_labels_to_geojson};
 use crate::verify_scenes::verify_scene;
 use opensun_analysis::{
     AnnualAnalysis, AnnualAnalysisRequest, AnnualSamplingMode, ComputeBackend, LoadedScene,
-    PointAnalysis, PointAnalysisRequest, PreparedScene, ProjectedShadowsOptions, SceneLoadOptions,
-    SourceKind, SpatialGridAnalysis, SpatialGridAnalysisRequest, analyze_annual_with_prepared,
-    analyze_point_with_prepared, analyze_spatial_grid, bbox_around, import_provider_json,
-    load_scene, prepare_scene, projected_shadows_from_prepared, projected_shadows_with_options,
+    PointAnalysis, PointAnalysisRequest, PreparedScene, ProjectedShadowsOptions,
+    SandboxBuildingSpec, SandboxTreeSpec, SceneLoadOptions, SourceKind, SpatialGridAnalysis,
+    SpatialGridAnalysisRequest, SurfaceSolarAnalysis, SurfaceSolarAnalysisRequest,
+    add_sandbox_building, add_sandbox_tree, analyze_annual_with_climate,
+    analyze_point_with_prepared, analyze_spatial_grid, analyze_surface_solar, bbox_around,
+    import_canopy_json, import_obj_massing, import_provider_json, load_scene,
+    override_building_height, parse_pvgis_monthly_json, prepare_scene,
+    projected_shadows_from_prepared, projected_shadows_with_options, remove_scene_obstacle,
     solar_day_window,
 };
 use opensun_data_model::{Failure, HeightMethod, HeightQuality, SceneOrigin};
 use opensun_shadow_cpu::When;
-use opensun_solar::{SurfaceOrientation, utc_year_month};
+use opensun_solar::{
+    MonthlyClimateProfile, SurfaceOrientation, compute_sun_path_diagram, utc_year_month,
+};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -44,11 +59,17 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 const STYLE_URL: &str = "https://demotiles.maplibre.org/style.json";
+const STREET_STYLE_URL: &str = "https://tiles.openfreemap.org/styles/liberty";
 const BUILDINGS_SOURCE_ID: &str = "opensun-buildings";
 const VEGETATION_SOURCE_ID: &str = "opensun-vegetation";
 const SHADOWS_SOURCE_ID: &str = "opensun-shadows";
 const QUALITY_SOURCE_ID: &str = "opensun-quality";
 const GRID_SOURCE_ID: &str = "opensun-grid";
+const SUNPATH_SOURCE_ID: &str = "opensun-sunpath";
+const SURFACE_SOLAR_SOURCE_ID: &str = "opensun-surface-solar";
+const SUN_PATH_RADIUS_M: f64 = 45.0;
+const AUTO_STREAM_MIN_ZOOM: f64 = 15.0;
+const MAX_STREAM_TILE_CACHE: usize = 8;
 const SPATIAL_GRID_DIM: usize = 10;
 const SPATIAL_GRID_RADIUS_M: f64 = 60.0;
 const PLAYBACK_TICK_MS: i32 = 250;
@@ -57,13 +78,14 @@ const MONTH_NAMES: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct AnnualCacheKey {
     scene_version: u64,
     year: i32,
     lon_bits: u64,
     lat_bits: u64,
     surface: Option<SurfaceOrientation>,
+    climate_source: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -129,6 +151,45 @@ struct AppModel {
 
     playback_interval_id: Option<i32>,
     playback_tick_closure: Option<Closure<dyn FnMut()>>,
+
+    // Track 1: Basemap style, 3D terrain relief, and viewport auto-stream tile cache
+    street_basemap_active: bool,
+    terrain_3d_on: bool,
+    auto_stream_on: bool,
+    stream_tile_cache: Vec<((i64, i64), LoadedScene)>,
+    last_stream_tile_key: Option<(i64, i64)>,
+
+    // Track 2: 3D LoD2 roofs + 3D roof/facade solar potential heatmap
+    surface_solar_open: bool,
+    surface_solar: Option<SurfaceSolarAnalysis>,
+    surface_solar_error: Option<String>,
+    surface_solar_geojson_str: String,
+    surface_3d_vertices: Vec<f32>,
+    surface_3d_version: u64,
+    pushed_surface_3d_version: Option<u64>,
+
+    // Track 3: Timezone display, 3D sun-path compass, and address geocoding search
+    time_zone_mode: TimeDisplayZone,
+    sun_path_on: bool,
+    sun_path_geojson_str: String,
+    sun_path_summary: Option<String>,
+    pushed_sun_path_key: Option<(u64, u64, i64, bool)>,
+    geocoder_loading: bool,
+    geocoder_hits: Vec<GeocoderHit>,
+    geocoder_error: Option<String>,
+
+    // Track 4: Open 3D LoD2 / Canopy catalog status
+    catalog_preset: CatalogPreset,
+    catalog_loading: bool,
+    catalog_status: Option<String>,
+
+    // Track 5: Digital Twin Sandbox status
+    sandbox_status: Option<String>,
+
+    // Track 6: Empirical PVGIS TMY climate profile
+    climate_loading: bool,
+    climate_profile: Option<MonthlyClimateProfile>,
+    climate_error: Option<String>,
 }
 
 struct DomUi {
@@ -140,6 +201,10 @@ struct DomUi {
     play_button: web_sys::HtmlButtonElement,
     share_link: web_sys::HtmlAnchorElement,
     sun_div: web_sys::Element,
+    local_time_div: web_sys::Element,
+    timezone_select: web_sys::HtmlSelectElement,
+    sun_path_checkbox: web_sys::HtmlInputElement,
+    sun_path_summary_div: web_sys::Element,
     param_errors_container: web_sys::Element,
 
     load_data_button: web_sys::HtmlButtonElement,
@@ -154,6 +219,8 @@ struct DomUi {
     quality_legend_ul: web_sys::Element,
     toggle_grid_button: web_sys::HtmlButtonElement,
     spatial_grid_container: web_sys::Element,
+    toggle_surface_solar_button: web_sys::HtmlButtonElement,
+    surface_solar_container: web_sys::Element,
     building_buttons_wrapper: web_sys::Element,
     building_buttons_row: web_sys::Element,
     quality_inspector_container: web_sys::Element,
@@ -167,7 +234,33 @@ struct DomUi {
 
     analysis_body_container: web_sys::Element,
     toggle_annual_button: web_sys::HtmlButtonElement,
+    pvgis_climate_button: web_sys::HtmlButtonElement,
     annual_container: web_sys::Element,
+
+    address_search_input: web_sys::HtmlInputElement,
+    address_search_button: web_sys::HtmlButtonElement,
+    address_results_container: web_sys::Element,
+    basemap_select: web_sys::HtmlSelectElement,
+    terrain_3d_checkbox: web_sys::HtmlInputElement,
+    auto_stream_checkbox: web_sys::HtmlInputElement,
+    catalog_preset_select: web_sys::HtmlSelectElement,
+    catalog_url_input: web_sys::HtmlInputElement,
+    fetch_catalog_button: web_sys::HtmlButtonElement,
+    catalog_status_div: web_sys::Element,
+
+    sandbox_override_height_input: web_sys::HtmlInputElement,
+    sandbox_apply_height_button: web_sys::HtmlButtonElement,
+    sandbox_remove_button: web_sys::HtmlButtonElement,
+    sandbox_bldg_width_input: web_sys::HtmlInputElement,
+    sandbox_bldg_depth_input: web_sys::HtmlInputElement,
+    sandbox_bldg_eaves_input: web_sys::HtmlInputElement,
+    sandbox_bldg_ridge_input: web_sys::HtmlInputElement,
+    sandbox_add_bldg_button: web_sys::HtmlButtonElement,
+    sandbox_tree_height_input: web_sys::HtmlInputElement,
+    sandbox_tree_crown_input: web_sys::HtmlInputElement,
+    sandbox_tree_deciduous_checkbox: web_sys::HtmlInputElement,
+    sandbox_add_tree_button: web_sys::HtmlButtonElement,
+    sandbox_status_div: web_sys::Element,
 }
 
 fn el(doc: &web_sys::Document, tag: &str) -> web_sys::Element {
@@ -328,9 +421,10 @@ impl AppModel {
                 lon_bits: obs.lon.to_bits(),
                 lat_bits: obs.lat.to_bits(),
                 surface,
+                climate_source: self.climate_profile.as_ref().map(|c| c.source.clone()),
             };
-            if self.annual_cache_key != Some(key) {
-                match analyze_annual_with_prepared(
+            if self.annual_cache_key.as_ref() != Some(&key) {
+                match analyze_annual_with_climate(
                     &AnnualAnalysisRequest {
                         loaded,
                         lon: obs.lon,
@@ -343,6 +437,7 @@ impl AppModel {
                         linke_turbidity: None,
                     },
                     prepared,
+                    self.climate_profile.as_ref(),
                     &clock,
                 ) {
                     Ok(ann) => {
@@ -362,6 +457,100 @@ impl AppModel {
             self.annual_analysis = None;
             self.annual_error = None;
         }
+        self.recompute_sun_path();
+    }
+
+    fn sun_path_anchor(&self) -> SceneOrigin {
+        self.observation_point.unwrap_or(SceneOrigin {
+            lon: self.state.center.lon,
+            lat: self.state.center.lat,
+        })
+    }
+
+    fn recompute_sun_path(&mut self) {
+        if !self.sun_path_on {
+            self.sun_path_geojson_str = empty_feature_collection().to_string();
+            self.sun_path_summary = None;
+            return;
+        }
+        let anchor = self.sun_path_anchor();
+        match compute_sun_path_diagram(anchor.lat, anchor.lon, self.timestamp_ms, 10.0) {
+            Ok(diag) => {
+                let offset_mins = self.time_zone_mode.effective_offset_minutes(anchor.lon);
+                self.sun_path_summary = Some(format_sun_path_summary(&diag, offset_mins));
+                self.sun_path_geojson_str =
+                    sun_path_to_geojson(anchor, &diag, SUN_PATH_RADIUS_M).to_string();
+            }
+            Err(_) => {
+                self.sun_path_geojson_str = empty_feature_collection().to_string();
+                self.sun_path_summary = None;
+            }
+        }
+    }
+
+    fn recompute_surface_3d_meshes(&mut self) {
+        let Some(loaded) = &self.loaded_scene else {
+            self.surface_3d_vertices.clear();
+            self.surface_solar_geojson_str = empty_feature_collection().to_string();
+            self.surface_3d_version = self.surface_3d_version.wrapping_add(1);
+            return;
+        };
+        let prepared_ok = match &self.prepared_scene {
+            Some(Ok(p)) => Some(p),
+            Some(Err(_)) | None => None,
+        };
+        let solar_ref = if self.surface_solar_open {
+            self.surface_solar.as_ref().map(|s| &s.surface_solar)
+        } else {
+            None
+        };
+        self.surface_3d_vertices = pack_surface_3d_webgl_vertices(loaded, prepared_ok, solar_ref);
+        self.surface_solar_geojson_str = match solar_ref {
+            Some(res) => surface_solar_labels_to_geojson(res).to_string(),
+            None => empty_feature_collection().to_string(),
+        };
+        self.surface_3d_version = self.surface_3d_version.wrapping_add(1);
+    }
+
+    fn recompute_surface_solar(&mut self) {
+        if !self.surface_solar_open {
+            self.surface_solar = None;
+            self.surface_solar_error = None;
+            self.recompute_surface_3d_meshes();
+            return;
+        }
+        let Some(loaded) = &self.loaded_scene else {
+            self.surface_solar = None;
+            self.surface_solar_error = None;
+            self.recompute_surface_3d_meshes();
+            return;
+        };
+        let prepared_ok = match &self.prepared_scene {
+            Some(Ok(p)) => Some(p),
+            Some(Err(_)) | None => None,
+        };
+        let clock = PerformanceClock;
+        match analyze_surface_solar(
+            &SurfaceSolarAnalysisRequest {
+                loaded,
+                prepared: prepared_ok,
+                building_id: self.selected_building_id.as_deref(),
+                timestamp: self.timestamp_ms,
+                interval_minutes: Some(30.0),
+                linke_turbidity: None,
+            },
+            &clock,
+        ) {
+            Ok(res) => {
+                self.surface_solar = Some(res);
+                self.surface_solar_error = None;
+            }
+            Err(f) => {
+                self.surface_solar = None;
+                self.surface_solar_error = Some(f.display_text());
+            }
+        }
+        self.recompute_surface_3d_meshes();
     }
 
     fn current_spatial_grid_key(&self) -> Option<SpatialGridCacheKey> {
@@ -412,22 +601,43 @@ impl AppModel {
         self.clear_spatial_grid();
         self.recompute_shadows();
         self.recompute_analysis();
+        self.recompute_surface_solar();
     }
+}
+
+struct MapSyncDelta {
+    map_handle: JsValue,
+    scene_payloads: Option<(String, String, String)>,
+    shadows_str: Option<String>,
+    grid_str: Option<String>,
+    sun_path_str: Option<String>,
+    surface_3d_payload: Option<(String, Vec<f32>)>,
+    overlay_on: bool,
+    grid_vis: bool,
+    sun_path_vis: bool,
+    surface_labels_vis: bool,
+    surface_3d_vis: bool,
 }
 
 fn sync_map_and_dom(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
     // Sync MapLibre sources only when needed, then drop mutable borrow before DOM updates.
-    let (map_handle, push_scene_payloads, push_shadows_str, push_grid_str, overlay_on, grid_vis) = {
+    let delta = {
         let mut m = model_rc.borrow_mut();
+        m.recompute_sun_path();
         if !m.map_loaded || m.map_handle.is_null() || m.map_handle.is_undefined() {
-            (
-                JsValue::NULL,
-                None,
-                None,
-                None,
-                m.quality_overlay_on,
-                m.spatial_grid_open && m.spatial_grid.is_some(),
-            )
+            MapSyncDelta {
+                map_handle: JsValue::NULL,
+                scene_payloads: None,
+                shadows_str: None,
+                grid_str: None,
+                sun_path_str: None,
+                surface_3d_payload: None,
+                overlay_on: m.quality_overlay_on,
+                grid_vis: m.spatial_grid_open && m.spatial_grid.is_some(),
+                sun_path_vis: m.sun_path_on,
+                surface_labels_vis: m.surface_solar_open && m.surface_solar.is_some(),
+                surface_3d_vis: true,
+            }
         } else {
             let scene_payloads = if m.pushed_scene_version != Some(m.scene_version) {
                 m.pushed_scene_version = Some(m.scene_version);
@@ -446,45 +656,85 @@ fn sync_map_and_dom(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
             };
 
             let shadow_key = (m.scene_version, m.timestamp_ms.round() as i64);
-            let shadow_payload = if m.pushed_shadow_key != Some(shadow_key) {
+            let shadows_str = if m.pushed_shadow_key != Some(shadow_key) {
                 m.pushed_shadow_key = Some(shadow_key);
                 Some(m.shadow_geojson_str.clone())
             } else {
                 None
             };
 
-            let grid_payload = if m.pushed_grid_version != Some(m.spatial_grid_version) {
+            let grid_str = if m.pushed_grid_version != Some(m.spatial_grid_version) {
                 m.pushed_grid_version = Some(m.spatial_grid_version);
                 Some(m.spatial_grid_geojson_str.clone())
             } else {
                 None
             };
 
-            (
-                m.map_handle.clone(),
+            let anchor = m.sun_path_anchor();
+            let sp_key = (
+                anchor.lon.to_bits(),
+                anchor.lat.to_bits(),
+                m.timestamp_ms.round() as i64,
+                m.sun_path_on,
+            );
+            let sun_path_str = if m.pushed_sun_path_key != Some(sp_key) {
+                m.pushed_sun_path_key = Some(sp_key);
+                Some(m.sun_path_geojson_str.clone())
+            } else {
+                None
+            };
+
+            let surface_3d_payload = if m.pushed_surface_3d_version != Some(m.surface_3d_version) {
+                m.pushed_surface_3d_version = Some(m.surface_3d_version);
+                Some((
+                    m.surface_solar_geojson_str.clone(),
+                    m.surface_3d_vertices.clone(),
+                ))
+            } else {
+                None
+            };
+
+            let surface_3d_vis = !m.surface_3d_vertices.is_empty();
+            MapSyncDelta {
+                map_handle: m.map_handle.clone(),
                 scene_payloads,
-                shadow_payload,
-                grid_payload,
-                m.quality_overlay_on,
-                m.spatial_grid_open && m.spatial_grid.is_some(),
-            )
+                shadows_str,
+                grid_str,
+                sun_path_str,
+                surface_3d_payload,
+                overlay_on: m.quality_overlay_on,
+                grid_vis: m.spatial_grid_open && m.spatial_grid.is_some(),
+                sun_path_vis: m.sun_path_on,
+                surface_labels_vis: m.surface_solar_open && m.surface_solar.is_some(),
+                surface_3d_vis,
+            }
         }
     };
 
-    if !map_handle.is_null() && !map_handle.is_undefined() {
-        if let Some((b_str, v_str, q_str)) = push_scene_payloads {
-            setSourceData(&map_handle, BUILDINGS_SOURCE_ID, &b_str);
-            setSourceData(&map_handle, VEGETATION_SOURCE_ID, &v_str);
-            setSourceData(&map_handle, QUALITY_SOURCE_ID, &q_str);
+    if !delta.map_handle.is_null() && !delta.map_handle.is_undefined() {
+        if let Some((b_str, v_str, q_str)) = delta.scene_payloads {
+            setSourceData(&delta.map_handle, BUILDINGS_SOURCE_ID, &b_str);
+            setSourceData(&delta.map_handle, VEGETATION_SOURCE_ID, &v_str);
+            setSourceData(&delta.map_handle, QUALITY_SOURCE_ID, &q_str);
         }
-        if let Some(s_str) = push_shadows_str {
-            setSourceData(&map_handle, SHADOWS_SOURCE_ID, &s_str);
+        if let Some(s_str) = delta.shadows_str {
+            setSourceData(&delta.map_handle, SHADOWS_SOURCE_ID, &s_str);
         }
-        if let Some(g_str) = push_grid_str {
-            setSourceData(&map_handle, GRID_SOURCE_ID, &g_str);
+        if let Some(g_str) = delta.grid_str {
+            setSourceData(&delta.map_handle, GRID_SOURCE_ID, &g_str);
         }
-        setQualityOverlayVisibility(&map_handle, overlay_on);
-        setGridOverlayVisibility(&map_handle, grid_vis);
+        if let Some(sp_str) = delta.sun_path_str {
+            setSourceData(&delta.map_handle, SUNPATH_SOURCE_ID, &sp_str);
+        }
+        if let Some((surf_fc_str, verts_f32)) = delta.surface_3d_payload {
+            setSourceData(&delta.map_handle, SURFACE_SOLAR_SOURCE_ID, &surf_fc_str);
+            let js_f32 = js_sys::Float32Array::from(verts_f32.as_slice());
+            setSurface3dOverlay(&delta.map_handle, delta.surface_3d_vis, &js_f32);
+        }
+        setQualityOverlayVisibility(&delta.map_handle, delta.overlay_on);
+        setGridOverlayVisibility(&delta.map_handle, delta.grid_vis);
+        setSunPathOverlayVisibility(&delta.map_handle, delta.sun_path_vis);
+        setSurfaceSolarLabelsVisibility(&delta.map_handle, delta.surface_labels_vis);
     }
 
     let m = model_rc.borrow();
@@ -501,7 +751,7 @@ fn render_dom(m: &AppModel, ui: &DomUi) {
         .as_ref()
         .map(|ls| ls.sources.as_slice())
         .unwrap_or(&[]);
-    let credits = build_attribution(sources_slice);
+    let credits = build_attribution_with_basemap(sources_slice, m.street_basemap_active);
     for (i, c) in credits.iter().enumerate() {
         let span = el(doc, "span");
         if i > 0 {
@@ -573,7 +823,7 @@ fn render_dom(m: &AppModel, ui: &DomUi) {
     let permalink = build_permalink_href(&m.state);
     let _ = ui.share_link.set_attribute("href", &permalink);
 
-    // 3. Sun readout
+    // 3. Sun readout, local solar/civil time, and 3D sun-path compass summary
     if let Some(sun) = m.current_sun() {
         let mut sun_text = format!(
             "Sun: azimuth {:.2}\u{00b0} \u{00b7} altitude {:.2}\u{00b0}",
@@ -583,6 +833,25 @@ fn render_dom(m: &AppModel, ui: &DomUi) {
             sun_text.push_str(" (below horizon \u{2014} no shadows shown)");
         }
         ui.sun_div.set_text_content(Some(&sun_text));
+    }
+
+    let tz_val = match m.time_zone_mode {
+        TimeDisplayZone::SolarByLongitude => "solar".to_string(),
+        TimeDisplayZone::FixedOffsetMinutes(mins) => mins.to_string(),
+    };
+    if ui.timezone_select.value() != tz_val {
+        ui.timezone_select.set_value(&tz_val);
+    }
+    let local_readout = format_local_time_readout(m.timestamp_ms, solar_lon, m.time_zone_mode);
+    ui.local_time_div.set_text_content(Some(&local_readout));
+
+    ui.sun_path_checkbox.set_checked(m.sun_path_on);
+    if let Some(summary) = &m.sun_path_summary {
+        set_display(&ui.sun_path_summary_div, "block");
+        ui.sun_path_summary_div.set_text_content(Some(summary));
+    } else {
+        set_display(&ui.sun_path_summary_div, "none");
+        ui.sun_path_summary_div.set_text_content(Some(""));
     }
 
     // 4. URL param errors
@@ -704,6 +973,30 @@ fn render_dom(m: &AppModel, ui: &DomUi) {
             set_display(&ui.spatial_grid_container, "none");
         }
 
+        let surf_btn_label = if m.surface_solar_open {
+            "Hide 3D roof & facade solar"
+        } else {
+            "Compute 3D roof & facade solar"
+        };
+        ui.toggle_surface_solar_button
+            .set_text_content(Some(surf_btn_label));
+
+        ui.surface_solar_container.set_text_content(Some(""));
+        if m.surface_solar_open {
+            set_display(&ui.surface_solar_container, "block");
+            if let Some(err) = &m.surface_solar_error {
+                let alert = el(doc, "div");
+                let _ = alert.set_attribute("role", "alert");
+                let _ = alert.set_attribute("style", "color: #a00; margin-top: 4px;");
+                alert.set_text_content(Some(&format!("3D surface solar failed: {err}")));
+                let _ = ui.surface_solar_container.append_child(&alert);
+            } else if let Some(ss) = &m.surface_solar {
+                render_surface_solar_panel(doc, ss, &ui.surface_solar_container);
+            }
+        } else {
+            set_display(&ui.surface_solar_container, "none");
+        }
+
         ui.building_buttons_row.set_text_content(Some(""));
         if ls.scene.buildings.is_empty() {
             set_display(&ui.building_buttons_wrapper, "none");
@@ -754,6 +1047,9 @@ fn render_dom(m: &AppModel, ui: &DomUi) {
 
     // 8. Point & annual analysis panel
     render_analysis_panel(doc, m, ui);
+
+    // 9. Address search, 3D basemap, open catalogs, and Digital Twin Sandbox panels
+    render_studio_panels(doc, m, ui);
 }
 
 fn render_scene_details(doc: &web_sys::Document, ls: &LoadedScene, m: &AppModel, ui: &DomUi) {
@@ -1306,6 +1602,17 @@ fn render_analysis_panel(doc: &web_sys::Document, m: &AppModel, ui: &DomUi) {
 
         ui.annual_container.set_text_content(Some(""));
         if m.annual_open {
+            set_display(&ui.pvgis_climate_button, "inline-block");
+            ui.pvgis_climate_button.set_disabled(m.climate_loading);
+            let pvgis_label = if m.climate_loading {
+                "Loading PVGIS TMY\u{2026}"
+            } else if m.climate_profile.is_some() {
+                "Reset to clear-sky model"
+            } else {
+                "Apply EU JRC PVGIS TMY climate"
+            };
+            ui.pvgis_climate_button.set_text_content(Some(pvgis_label));
+
             set_display(&ui.annual_container, "block");
             if let Some(err) = &m.annual_error {
                 let alert = el(doc, "div");
@@ -1314,19 +1621,33 @@ fn render_analysis_panel(doc: &web_sys::Document, m: &AppModel, ui: &DomUi) {
                 alert.set_text_content(Some(&format!("Annual analysis failed: {err}")));
                 let _ = ui.annual_container.append_child(&alert);
             } else if let Some(ann) = &m.annual_analysis {
-                render_annual_summary(doc, ann, &ui.annual_container);
+                render_annual_summary(
+                    doc,
+                    ann,
+                    m.climate_profile.as_ref(),
+                    m.climate_error.as_deref(),
+                    &ui.annual_container,
+                );
             }
         } else {
+            set_display(&ui.pvgis_climate_button, "none");
             set_display(&ui.annual_container, "none");
         }
     } else {
         set_display(&ui.toggle_annual_button, "none");
+        set_display(&ui.pvgis_climate_button, "none");
         set_display(&ui.annual_container, "none");
         ui.annual_container.set_text_content(Some(""));
     }
 }
 
-fn render_annual_summary(doc: &web_sys::Document, ann: &AnnualAnalysis, parent: &web_sys::Element) {
+fn render_annual_summary(
+    doc: &web_sys::Document,
+    ann: &AnnualAnalysis,
+    climate_profile: Option<&MonthlyClimateProfile>,
+    climate_error: Option<&str>,
+    parent: &web_sys::Element,
+) {
     let panel = el(doc, "div");
     let _ = panel.set_attribute("data-testid", "annual-panel");
     let _ = panel.set_attribute(
@@ -1344,6 +1665,27 @@ fn render_annual_summary(doc: &web_sys::Document, ann: &AnnualAnalysis, parent: 
     };
 
     add_line(&format!("Annual solar summary ({})", ann.annual.year), true);
+    if let Some(cp) = climate_profile {
+        add_line(
+            &format!(
+                "Climate model: {} (empirical TMY monthly beam + diffuse calibration)",
+                cp.source
+            ),
+            false,
+        );
+    } else {
+        add_line(
+            "Climate model: Clear-sky upper-bound envelope (Ineichen-Perez + Hay-Davies)",
+            false,
+        );
+    }
+    if let Some(cerr) = climate_error {
+        let alert = el(doc, "div");
+        let _ = alert.set_attribute("role", "alert");
+        let _ = alert.set_attribute("style", "color: #a00; margin-top: 4px;");
+        alert.set_text_content(Some(&format!("PVGIS climate load failed: {cerr}")));
+        let _ = panel.append_child(&alert);
+    }
     add_line(
         &format!(
             "Annual direct sun: {:.1} h",
@@ -1494,6 +1836,159 @@ fn render_spatial_grid_panel(
     let _ = parent.append_child(&box_div);
 }
 
+fn render_surface_solar_panel(
+    doc: &web_sys::Document,
+    ss: &SurfaceSolarAnalysis,
+    parent: &web_sys::Element,
+) {
+    let box_div = el(doc, "div");
+    let _ = box_div.set_attribute("data-testid", "surface-solar-panel");
+    let _ = box_div.set_attribute(
+        "style",
+        "margin-top: 6px; padding: 6px; border: 1px solid #cbd5e0; border-radius: 4px; background: #f7fafc;",
+    );
+    let header = el(doc, "div");
+    let _ = header.set_attribute("style", "font-weight: 600;");
+    header.set_text_content(Some(&format!(
+        "3D roof & facade solar ({} building(s), {:.1} ms)",
+        ss.surface_solar.buildings.len(),
+        ss.elapsed_ms
+    )));
+    let _ = box_div.append_child(&header);
+
+    if ss.surface_solar.buildings.is_empty() {
+        let empty = el(doc, "div");
+        empty.set_text_content(Some("No buildings with valid facets in current selection."));
+        let _ = box_div.append_child(&empty);
+    } else {
+        let ul = el(doc, "ul");
+        let _ = ul.set_attribute("style", "margin: 4px 0 0; padding-left: 18px;");
+        for b in ss.surface_solar.buildings.iter().take(8) {
+            let li = el(doc, "li");
+            li.set_text_content(Some(&format!(
+                "{}: Roof GTI {:.2} kWh/m\u{00b2} (best {:.2}) \u{00b7} Facade GTI {:.2} kWh/m\u{00b2} \u{00b7} PV {:.1} kWp ({:.1} kWh/day)",
+                b.building_id,
+                b.roof_mean_gti_wh_per_m2 / 1000.0,
+                b.roof_best_gti_wh_per_m2 / 1000.0,
+                b.facade_mean_gti_wh_per_m2 / 1000.0,
+                b.estimated_pv_capacity_kwp,
+                b.estimated_pv_yield_kwh,
+            )));
+            let _ = ul.append_child(&li);
+        }
+        let _ = box_div.append_child(&ul);
+        if ss.surface_solar.buildings.len() > 8 {
+            let more = el(doc, "div");
+            let _ = more.set_attribute("style", "margin-top: 2px; color: #555; font-size: 12px;");
+            more.set_text_content(Some(&format!(
+                "+ {} additional building(s) coloured on 3D map",
+                ss.surface_solar.buildings.len() - 8
+            )));
+            let _ = box_div.append_child(&more);
+        }
+    }
+
+    if !ss.surface_solar.limitations.is_empty() {
+        let lim_ul = el(doc, "ul");
+        let _ = lim_ul.set_attribute(
+            "style",
+            "margin: 4px 0 0; padding-left: 18px; color: #555; font-size: 12px;",
+        );
+        for f in &ss.surface_solar.limitations {
+            let li = el(doc, "li");
+            li.set_text_content(Some(&f.display_text()));
+            let _ = lim_ul.append_child(&li);
+        }
+        let _ = box_div.append_child(&lim_ul);
+    }
+
+    let _ = parent.append_child(&box_div);
+}
+
+fn render_studio_panels(doc: &web_sys::Document, m: &AppModel, ui: &DomUi) {
+    ui.address_search_button.set_disabled(m.geocoder_loading);
+    ui.address_search_button
+        .set_text_content(Some(if m.geocoder_loading {
+            "Searching\u{2026}"
+        } else {
+            "Search"
+        }));
+
+    ui.address_results_container.set_text_content(Some(""));
+    if let Some(err) = &m.geocoder_error {
+        let alert = el(doc, "div");
+        let _ = alert.set_attribute("role", "alert");
+        let _ = alert.set_attribute("style", "color: #a00; margin-top: 4px;");
+        alert.set_text_content(Some(&format!("Address search failed: {err}")));
+        let _ = ui.address_results_container.append_child(&alert);
+    } else {
+        for (idx, hit) in m.geocoder_hits.iter().enumerate() {
+            let btn = el(doc, "button");
+            let _ = btn.set_attribute("type", "button");
+            let _ = btn.set_attribute("data-geocoder-idx", &idx.to_string());
+            let _ = btn.set_attribute("data-testid", &format!("address-hit-{idx}"));
+            let _ = btn.set_attribute(
+                "style",
+                "display: block; width: 100%; max-width: 100%; box-sizing: border-box; text-align: left; margin-top: 4px; padding: 6px 8px; border: 1px solid #cbd5e0; border-radius: 4px; background: #f8fafc; cursor: pointer;",
+            );
+            btn.set_text_content(Some(&format!(
+                "{} ({:.4}, {:.4})",
+                hit.display_name, hit.lat, hit.lon
+            )));
+            let _ = ui.address_results_container.append_child(&btn);
+        }
+    }
+
+    let bm_val = if m.street_basemap_active {
+        "street"
+    } else {
+        "demo"
+    };
+    if ui.basemap_select.value() != bm_val {
+        ui.basemap_select.set_value(bm_val);
+    }
+    ui.terrain_3d_checkbox.set_checked(m.terrain_3d_on);
+    ui.auto_stream_checkbox.set_checked(m.auto_stream_on);
+
+    if ui.catalog_preset_select.value() != m.catalog_preset.as_str() {
+        ui.catalog_preset_select
+            .set_value(m.catalog_preset.as_str());
+    }
+    set_display(
+        &ui.catalog_url_input,
+        if m.catalog_preset == CatalogPreset::CustomTemplate {
+            "block"
+        } else {
+            "none"
+        },
+    );
+    ui.fetch_catalog_button.set_disabled(m.catalog_loading);
+    ui.fetch_catalog_button
+        .set_text_content(Some(if m.catalog_loading {
+            "Fetching catalog\u{2026}"
+        } else {
+            "Fetch open 3D / Canopy catalog"
+        }));
+    if let Some(status) = &m.catalog_status {
+        set_display(&ui.catalog_status_div, "block");
+        ui.catalog_status_div.set_text_content(Some(status));
+    } else {
+        set_display(&ui.catalog_status_div, "none");
+        ui.catalog_status_div.set_text_content(Some(""));
+    }
+
+    let has_sel = m.selected_building_id.is_some();
+    ui.sandbox_apply_height_button.set_disabled(!has_sel);
+    ui.sandbox_remove_button.set_disabled(!has_sel);
+    if let Some(status) = &m.sandbox_status {
+        set_display(&ui.sandbox_status_div, "block");
+        ui.sandbox_status_div.set_text_content(Some(status));
+    } else {
+        set_display(&ui.sandbox_status_div, "none");
+        ui.sandbox_status_div.set_text_content(Some(""));
+    }
+}
+
 fn clone_dom_ui(ui: &DomUi) -> DomUi {
     DomUi {
         doc: ui.doc.clone(),
@@ -1504,6 +1999,10 @@ fn clone_dom_ui(ui: &DomUi) -> DomUi {
         play_button: ui.play_button.clone(),
         share_link: ui.share_link.clone(),
         sun_div: ui.sun_div.clone(),
+        local_time_div: ui.local_time_div.clone(),
+        timezone_select: ui.timezone_select.clone(),
+        sun_path_checkbox: ui.sun_path_checkbox.clone(),
+        sun_path_summary_div: ui.sun_path_summary_div.clone(),
         param_errors_container: ui.param_errors_container.clone(),
         load_data_button: ui.load_data_button.clone(),
         verify_scene_div: ui.verify_scene_div.clone(),
@@ -1516,6 +2015,8 @@ fn clone_dom_ui(ui: &DomUi) -> DomUi {
         quality_legend_ul: ui.quality_legend_ul.clone(),
         toggle_grid_button: ui.toggle_grid_button.clone(),
         spatial_grid_container: ui.spatial_grid_container.clone(),
+        toggle_surface_solar_button: ui.toggle_surface_solar_button.clone(),
+        surface_solar_container: ui.surface_solar_container.clone(),
         building_buttons_wrapper: ui.building_buttons_wrapper.clone(),
         building_buttons_row: ui.building_buttons_row.clone(),
         quality_inspector_container: ui.quality_inspector_container.clone(),
@@ -1527,7 +2028,31 @@ fn clone_dom_ui(ui: &DomUi) -> DomUi {
         surface_azimuth_input: ui.surface_azimuth_input.clone(),
         analysis_body_container: ui.analysis_body_container.clone(),
         toggle_annual_button: ui.toggle_annual_button.clone(),
+        pvgis_climate_button: ui.pvgis_climate_button.clone(),
         annual_container: ui.annual_container.clone(),
+        address_search_input: ui.address_search_input.clone(),
+        address_search_button: ui.address_search_button.clone(),
+        address_results_container: ui.address_results_container.clone(),
+        basemap_select: ui.basemap_select.clone(),
+        terrain_3d_checkbox: ui.terrain_3d_checkbox.clone(),
+        auto_stream_checkbox: ui.auto_stream_checkbox.clone(),
+        catalog_preset_select: ui.catalog_preset_select.clone(),
+        catalog_url_input: ui.catalog_url_input.clone(),
+        fetch_catalog_button: ui.fetch_catalog_button.clone(),
+        catalog_status_div: ui.catalog_status_div.clone(),
+        sandbox_override_height_input: ui.sandbox_override_height_input.clone(),
+        sandbox_apply_height_button: ui.sandbox_apply_height_button.clone(),
+        sandbox_remove_button: ui.sandbox_remove_button.clone(),
+        sandbox_bldg_width_input: ui.sandbox_bldg_width_input.clone(),
+        sandbox_bldg_depth_input: ui.sandbox_bldg_depth_input.clone(),
+        sandbox_bldg_eaves_input: ui.sandbox_bldg_eaves_input.clone(),
+        sandbox_bldg_ridge_input: ui.sandbox_bldg_ridge_input.clone(),
+        sandbox_add_bldg_button: ui.sandbox_add_bldg_button.clone(),
+        sandbox_tree_height_input: ui.sandbox_tree_height_input.clone(),
+        sandbox_tree_crown_input: ui.sandbox_tree_crown_input.clone(),
+        sandbox_tree_deciduous_checkbox: ui.sandbox_tree_deciduous_checkbox.clone(),
+        sandbox_add_tree_button: ui.sandbox_add_tree_button.clone(),
+        sandbox_status_div: ui.sandbox_status_div.clone(),
     }
 }
 
@@ -1620,11 +2145,68 @@ fn build_dom_skeleton(
     let _ = actions_row.append_child(&share_link);
     let _ = panel.append_child(&actions_row);
 
-    // Sun angle readout
+    // Sun angle readout + local solar/civil timezone readout + 3D sun-path compass toggle
     let sun_div = el(doc, "div");
     let _ = sun_div.set_attribute("data-testid", "sun");
     let _ = sun_div.set_attribute("style", "margin-top: 6px; color: #555;");
     let _ = panel.append_child(&sun_div);
+
+    let local_time_div = el(doc, "div");
+    let _ = local_time_div.set_attribute("data-testid", "local-time-readout");
+    let _ = local_time_div.set_attribute("style", "margin-top: 4px; color: #444; font-size: 12px;");
+    let _ = panel.append_child(&local_time_div);
+
+    let tz_row = el(doc, "div");
+    let _ = tz_row.set_attribute(
+        "style",
+        "display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 4px;",
+    );
+    let tz_label = el(doc, "label");
+    let _ = tz_label.set_attribute("for", "timezone-select");
+    let _ = tz_label.set_attribute("style", "font-size: 12px; color: #555;");
+    tz_label.set_text_content(Some("Display zone:"));
+    let _ = tz_row.append_child(&tz_label);
+    let timezone_select: web_sys::HtmlSelectElement =
+        el(doc, "select").dyn_into().expect("HtmlSelectElement");
+    let _ = timezone_select.set_attribute("id", "timezone-select");
+    let _ = timezone_select.set_attribute("data-testid", "timezone-select");
+    let _ = timezone_select.set_attribute(
+        "style",
+        "min-height: 30px; max-width: 100%; box-sizing: border-box; font-size: 12px;",
+    );
+    for (val, label) in TimeDisplayZone::PRESETS {
+        let opt = el(doc, "option");
+        let _ = opt.set_attribute("value", val);
+        opt.set_text_content(Some(label));
+        let _ = timezone_select.append_child(&opt);
+    }
+    let _ = tz_row.append_child(&timezone_select);
+    let _ = panel.append_child(&tz_row);
+
+    let sp_label = el(doc, "label");
+    let _ = sp_label.set_attribute(
+        "style",
+        "display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 12px;",
+    );
+    let sun_path_checkbox: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
+    let _ = sun_path_checkbox.set_attribute("type", "checkbox");
+    let _ = sun_path_checkbox.set_attribute("data-testid", "toggle-sun-path");
+    let _ = sun_path_checkbox.set_attribute(
+        "style",
+        "min-height: 18px; min-width: 18px; flex-shrink: 0;",
+    );
+    let _ = sp_label.append_child(&sun_path_checkbox);
+    append_span(doc, &sp_label, "Show 3D sun-path compass & solstice arcs");
+    let _ = panel.append_child(&sp_label);
+
+    let sun_path_summary_div = el(doc, "div");
+    let _ = sun_path_summary_div.set_attribute("data-testid", "sun-path-summary");
+    let _ = sun_path_summary_div.set_attribute(
+        "style",
+        "display: none; margin-top: 4px; color: #b45309; font-size: 12px; font-weight: 500;",
+    );
+    let _ = panel.append_child(&sun_path_summary_div);
 
     let param_errors_container = el(doc, "div");
     let _ = panel.append_child(&param_errors_container);
@@ -1653,7 +2235,7 @@ fn build_dom_skeleton(
     let import_label = el(doc, "label");
     let _ = import_label.set_attribute("for", "import-provider-file");
     let _ = import_label.set_attribute("style", "display: block; margin-bottom: 4px;");
-    import_label.set_text_content(Some("Import CityJSON / Overture JSON"));
+    import_label.set_text_content(Some("Import CityJSON / Overture / Canopy / .OBJ"));
     let _ = import_wrap.append_child(&import_label);
 
     let import_file_input: web_sys::HtmlInputElement =
@@ -1661,7 +2243,7 @@ fn build_dom_skeleton(
     let _ = import_file_input.set_attribute("id", "import-provider-file");
     let _ = import_file_input.set_attribute("data-testid", "import-provider-file");
     let _ = import_file_input.set_attribute("type", "file");
-    let _ = import_file_input.set_attribute("accept", ".json,.geojson,.city.json");
+    let _ = import_file_input.set_attribute("accept", ".json,.geojson,.city.json,.obj");
     let _ = import_file_input.set_attribute("style", "max-width: 100%; box-sizing: border-box;");
     let _ = import_wrap.append_child(&import_file_input);
 
@@ -1747,6 +2329,24 @@ fn build_dom_skeleton(
     let _ = spatial_grid_container.set_attribute("style", "display: none;");
     let _ = grid_wrap.append_child(&spatial_grid_container);
     let _ = scene_block.append_child(&grid_wrap);
+
+    let surf_solar_wrap = el(doc, "div");
+    let _ = surf_solar_wrap.set_attribute("style", "margin-top: 6px;");
+    let toggle_surface_solar_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
+    let _ = toggle_surface_solar_button.set_attribute("type", "button");
+    let _ = toggle_surface_solar_button.set_attribute("data-testid", "toggle-surface-solar");
+    let _ = toggle_surface_solar_button.set_attribute(
+        "style",
+        "min-height: 36px; min-width: 44px; padding: 4px 10px;",
+    );
+    toggle_surface_solar_button.set_text_content(Some("Compute 3D roof & facade solar"));
+    let _ = surf_solar_wrap.append_child(&toggle_surface_solar_button);
+
+    let surface_solar_container = el(doc, "div");
+    let _ = surface_solar_container.set_attribute("style", "display: none;");
+    let _ = surf_solar_wrap.append_child(&surface_solar_container);
+    let _ = scene_block.append_child(&surf_solar_wrap);
 
     let building_buttons_wrapper = el(doc, "div");
     let _ = building_buttons_wrapper.set_attribute("style", "margin-top: 6px;");
@@ -1921,21 +2521,361 @@ fn build_dom_skeleton(
     let analysis_body_container = el(doc, "div");
     let _ = analysis_panel.append_child(&analysis_body_container);
 
+    let annual_buttons_row = el(doc, "div");
+    let _ = annual_buttons_row.set_attribute(
+        "style",
+        "display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px;",
+    );
     let toggle_annual_button: web_sys::HtmlButtonElement =
         el(doc, "button").dyn_into().expect("HtmlButtonElement");
     let _ = toggle_annual_button.set_attribute("type", "button");
     let _ = toggle_annual_button.set_attribute("data-testid", "toggle-annual");
     let _ = toggle_annual_button.set_attribute(
         "style",
-        "display: none; min-height: 44px; min-width: 44px; margin-top: 8px; padding: 6px 12px;",
+        "display: none; min-height: 44px; min-width: 44px; padding: 6px 12px;",
     );
-    let _ = analysis_panel.append_child(&toggle_annual_button);
+    let _ = annual_buttons_row.append_child(&toggle_annual_button);
+
+    let pvgis_climate_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
+    let _ = pvgis_climate_button.set_attribute("type", "button");
+    let _ = pvgis_climate_button.set_attribute("data-testid", "load-pvgis-climate");
+    let _ = pvgis_climate_button.set_attribute(
+        "style",
+        "display: none; min-height: 44px; min-width: 44px; padding: 6px 10px;",
+    );
+    pvgis_climate_button.set_text_content(Some("Apply EU JRC PVGIS TMY climate"));
+    let _ = annual_buttons_row.append_child(&pvgis_climate_button);
+    let _ = analysis_panel.append_child(&annual_buttons_row);
 
     let annual_container = el(doc, "div");
     let _ = annual_container.set_attribute("style", "display: none;");
     let _ = analysis_panel.append_child(&annual_container);
 
     let _ = panel.append_child(&analysis_panel);
+
+    let hr4 = el(doc, "hr");
+    let _ = hr4.set_attribute("style", "margin: 10px 0;");
+    let _ = panel.append_child(&hr4);
+
+    // Collapsible Studio Panel 1: Address Search, 3D Basemap & Open Catalogs
+    let search_layers_details = el(doc, "details");
+    let _ = search_layers_details.set_attribute("data-testid", "search-layers-panel");
+    let _ = search_layers_details.set_attribute("style", "margin-top: 4px;");
+    let search_layers_summary = el(doc, "summary");
+    let _ = search_layers_summary.set_attribute("style", "cursor: pointer; font-weight: 600;");
+    search_layers_summary.set_text_content(Some("Address Search, 3D Basemap & Open Catalogs"));
+    let _ = search_layers_details.append_child(&search_layers_summary);
+
+    let search_row = el(doc, "div");
+    let _ = search_row.set_attribute(
+        "style",
+        "display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px;",
+    );
+    let address_search_input: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
+    let _ = address_search_input.set_attribute("type", "search");
+    let _ = address_search_input.set_attribute("data-testid", "address-search");
+    let _ = address_search_input.set_attribute("aria-label", "Search address or place");
+    let _ = address_search_input.set_attribute("placeholder", "Search address (e.g. Marienplatz)");
+    let _ = address_search_input.set_attribute(
+        "style",
+        "flex: 1 1 180px; min-height: 36px; max-width: 100%; box-sizing: border-box;",
+    );
+    let _ = search_row.append_child(&address_search_input);
+
+    let address_search_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
+    let _ = address_search_button.set_attribute("type", "button");
+    let _ = address_search_button.set_attribute("data-testid", "address-search-btn");
+    let _ = address_search_button.set_attribute(
+        "style",
+        "min-height: 36px; min-width: 44px; padding: 4px 10px;",
+    );
+    address_search_button.set_text_content(Some("Search"));
+    let _ = search_row.append_child(&address_search_button);
+    let _ = search_layers_details.append_child(&search_row);
+
+    let address_results_container = el(doc, "div");
+    let _ = address_results_container.set_attribute("data-testid", "address-results");
+    let _ = search_layers_details.append_child(&address_results_container);
+
+    let basemap_row = el(doc, "div");
+    let _ = basemap_row.set_attribute("style", "margin-top: 8px;");
+    let basemap_label = el(doc, "label");
+    let _ = basemap_label.set_attribute("for", "basemap-select");
+    let _ = basemap_label.set_attribute("style", "display: block; margin-bottom: 4px;");
+    basemap_label.set_text_content(Some("Basemap style"));
+    let _ = basemap_row.append_child(&basemap_label);
+    let basemap_select: web_sys::HtmlSelectElement =
+        el(doc, "select").dyn_into().expect("HtmlSelectElement");
+    let _ = basemap_select.set_attribute("id", "basemap-select");
+    let _ = basemap_select.set_attribute("data-testid", "basemap-select");
+    let _ = basemap_select.set_attribute(
+        "style",
+        "min-height: 34px; width: 100%; max-width: 100%; box-sizing: border-box;",
+    );
+    for (val, label) in [
+        ("demo", "MapLibre Demo Vector (default)"),
+        ("street", "OpenFreeMap Street 3D (Liberty)"),
+    ] {
+        let opt = el(doc, "option");
+        let _ = opt.set_attribute("value", val);
+        opt.set_text_content(Some(label));
+        let _ = basemap_select.append_child(&opt);
+    }
+    let _ = basemap_row.append_child(&basemap_select);
+    let _ = search_layers_details.append_child(&basemap_row);
+
+    let terrain_label = el(doc, "label");
+    let _ = terrain_label.set_attribute(
+        "style",
+        "display: flex; align-items: center; gap: 6px; margin-top: 6px;",
+    );
+    let terrain_3d_checkbox: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
+    let _ = terrain_3d_checkbox.set_attribute("type", "checkbox");
+    let _ = terrain_3d_checkbox.set_attribute("data-testid", "toggle-terrain-3d");
+    let _ = terrain_3d_checkbox.set_attribute(
+        "style",
+        "min-height: 18px; min-width: 18px; flex-shrink: 0;",
+    );
+    let _ = terrain_label.append_child(&terrain_3d_checkbox);
+    append_span(
+        doc,
+        &terrain_label,
+        "3D terrain relief mesh + 45\u{00b0} camera tilt",
+    );
+    let _ = search_layers_details.append_child(&terrain_label);
+
+    let stream_label = el(doc, "label");
+    let _ = stream_label.set_attribute(
+        "style",
+        "display: flex; align-items: center; gap: 6px; margin-top: 6px;",
+    );
+    let auto_stream_checkbox: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
+    let _ = auto_stream_checkbox.set_attribute("type", "checkbox");
+    let _ = auto_stream_checkbox.set_attribute("data-testid", "toggle-auto-stream");
+    let _ = auto_stream_checkbox.set_attribute(
+        "style",
+        "min-height: 18px; min-width: 18px; flex-shrink: 0;",
+    );
+    let _ = stream_label.append_child(&auto_stream_checkbox);
+    append_span(
+        doc,
+        &stream_label,
+        "Auto-stream OSM + DEM on viewport pan (zoom \u{2265} 15)",
+    );
+    let _ = search_layers_details.append_child(&stream_label);
+
+    let catalog_wrap = el(doc, "div");
+    let _ = catalog_wrap.set_attribute("style", "margin-top: 8px;");
+    let catalog_label = el(doc, "label");
+    let _ = catalog_label.set_attribute("for", "catalog-preset");
+    let _ = catalog_label.set_attribute("style", "display: block; margin-bottom: 4px;");
+    catalog_label.set_text_content(Some("Open 3D LoD2 / Canopy Height catalog"));
+    let _ = catalog_wrap.append_child(&catalog_label);
+
+    let catalog_preset_select: web_sys::HtmlSelectElement =
+        el(doc, "select").dyn_into().expect("HtmlSelectElement");
+    let _ = catalog_preset_select.set_attribute("id", "catalog-preset");
+    let _ = catalog_preset_select.set_attribute("data-testid", "catalog-preset");
+    let _ = catalog_preset_select.set_attribute(
+        "style",
+        "min-height: 34px; width: 100%; max-width: 100%; box-sizing: border-box;",
+    );
+    for (val, label) in [
+        ("3dbag-nl", "3DBAG Netherlands (LoD2.2 CityJSON)"),
+        (
+            "custom",
+            "Custom LoD2 / Canopy URL ({west},{south},{east},{north})",
+        ),
+    ] {
+        let opt = el(doc, "option");
+        let _ = opt.set_attribute("value", val);
+        opt.set_text_content(Some(label));
+        let _ = catalog_preset_select.append_child(&opt);
+    }
+    let _ = catalog_wrap.append_child(&catalog_preset_select);
+
+    let catalog_url_input: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
+    let _ = catalog_url_input.set_attribute("type", "url");
+    let _ = catalog_url_input.set_attribute("data-testid", "catalog-url-input");
+    let _ = catalog_url_input.set_attribute("aria-label", "Custom catalog URL template");
+    let _ = catalog_url_input.set_attribute(
+        "placeholder",
+        "https://example.org/lod2?bbox={west},{south},{east},{north}",
+    );
+    let _ = catalog_url_input.set_attribute(
+        "style",
+        "display: none; margin-top: 4px; width: 100%; max-width: 100%; min-height: 34px; box-sizing: border-box;",
+    );
+    let _ = catalog_wrap.append_child(&catalog_url_input);
+
+    let fetch_catalog_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
+    let _ = fetch_catalog_button.set_attribute("type", "button");
+    let _ = fetch_catalog_button.set_attribute("data-testid", "fetch-catalog-btn");
+    let _ = fetch_catalog_button.set_attribute(
+        "style",
+        "margin-top: 6px; min-height: 36px; min-width: 44px; padding: 4px 10px;",
+    );
+    fetch_catalog_button.set_text_content(Some("Fetch open 3D / Canopy catalog"));
+    let _ = catalog_wrap.append_child(&fetch_catalog_button);
+
+    let catalog_status_div = el(doc, "div");
+    let _ = catalog_status_div.set_attribute("data-testid", "catalog-status");
+    let _ = catalog_status_div.set_attribute(
+        "style",
+        "display: none; margin-top: 4px; font-size: 12px; color: #333;",
+    );
+    let _ = catalog_wrap.append_child(&catalog_status_div);
+    let _ = search_layers_details.append_child(&catalog_wrap);
+    let _ = panel.append_child(&search_layers_details);
+
+    // Collapsible Studio Panel 2: Digital Twin Sandbox (Edit / Add 3D)
+    let sandbox_details = el(doc, "details");
+    let _ = sandbox_details.set_attribute("data-testid", "sandbox-panel");
+    let _ = sandbox_details.set_attribute("style", "margin-top: 8px;");
+    let sandbox_summary = el(doc, "summary");
+    let _ = sandbox_summary.set_attribute("style", "cursor: pointer; font-weight: 600;");
+    sandbox_summary.set_text_content(Some("Digital Twin Sandbox (Edit / Add 3D)"));
+    let _ = sandbox_details.append_child(&sandbox_summary);
+
+    let sb_edit_row = el(doc, "div");
+    let _ = sb_edit_row.set_attribute(
+        "style",
+        "display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px;",
+    );
+    let sb_h_label = el(doc, "label");
+    let _ = sb_h_label.set_attribute("for", "sandbox-override-height");
+    sb_h_label.set_text_content(Some("Selected height (m):"));
+    let _ = sb_edit_row.append_child(&sb_h_label);
+    let sandbox_override_height_input: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
+    let _ = sandbox_override_height_input.set_attribute("id", "sandbox-override-height");
+    let _ = sandbox_override_height_input.set_attribute("data-testid", "sandbox-override-height");
+    let _ = sandbox_override_height_input.set_attribute("type", "number");
+    let _ = sandbox_override_height_input.set_attribute("step", "0.5");
+    let _ = sandbox_override_height_input.set_attribute("value", "24");
+    let _ = sandbox_override_height_input.set_attribute(
+        "style",
+        "width: 68px; min-height: 34px; box-sizing: border-box;",
+    );
+    let _ = sb_edit_row.append_child(&sandbox_override_height_input);
+
+    let sandbox_apply_height_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
+    let _ = sandbox_apply_height_button.set_attribute("type", "button");
+    let _ = sandbox_apply_height_button.set_attribute("data-testid", "sandbox-apply-height");
+    let _ =
+        sandbox_apply_height_button.set_attribute("style", "min-height: 34px; padding: 4px 8px;");
+    sandbox_apply_height_button.set_text_content(Some("Apply height"));
+    let _ = sb_edit_row.append_child(&sandbox_apply_height_button);
+
+    let sandbox_remove_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
+    let _ = sandbox_remove_button.set_attribute("type", "button");
+    let _ = sandbox_remove_button.set_attribute("data-testid", "sandbox-remove-obstacle");
+    let _ = sandbox_remove_button.set_attribute("style", "min-height: 34px; padding: 4px 8px;");
+    sandbox_remove_button.set_text_content(Some("Demolish selected"));
+    let _ = sb_edit_row.append_child(&sandbox_remove_button);
+    let _ = sandbox_details.append_child(&sb_edit_row);
+
+    let sb_bldg_title = el(doc, "div");
+    let _ = sb_bldg_title.set_attribute("style", "margin-top: 8px; font-size: 12px; color: #555;");
+    sb_bldg_title.set_text_content(Some(
+        "Add proposed 3D building at observation/map point (W\u{00d7}D, eaves, ridge m):",
+    ));
+    let _ = sandbox_details.append_child(&sb_bldg_title);
+
+    let sb_bldg_row = el(doc, "div");
+    let _ = sb_bldg_row.set_attribute(
+        "style",
+        "display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 4px;",
+    );
+    let make_num_input =
+        |test_id: &str, aria: &str, default_val: &str| -> web_sys::HtmlInputElement {
+            let inp: web_sys::HtmlInputElement =
+                el(doc, "input").dyn_into().expect("HtmlInputElement");
+            let _ = inp.set_attribute("type", "number");
+            let _ = inp.set_attribute("data-testid", test_id);
+            let _ = inp.set_attribute("aria-label", aria);
+            let _ = inp.set_attribute("step", "0.5");
+            let _ = inp.set_attribute("value", default_val);
+            let _ = inp.set_attribute(
+                "style",
+                "width: 56px; min-height: 34px; box-sizing: border-box;",
+            );
+            inp
+        };
+    let sandbox_bldg_width_input =
+        make_num_input("sandbox-bldg-width", "Building width metres", "14");
+    let sandbox_bldg_depth_input =
+        make_num_input("sandbox-bldg-depth", "Building depth metres", "10");
+    let sandbox_bldg_eaves_input = make_num_input("sandbox-bldg-eaves", "Eaves height metres", "8");
+    let sandbox_bldg_ridge_input =
+        make_num_input("sandbox-bldg-ridge", "Ridge height metres", "12");
+    let _ = sb_bldg_row.append_child(&sandbox_bldg_width_input);
+    let _ = sb_bldg_row.append_child(&sandbox_bldg_depth_input);
+    let _ = sb_bldg_row.append_child(&sandbox_bldg_eaves_input);
+    let _ = sb_bldg_row.append_child(&sandbox_bldg_ridge_input);
+
+    let sandbox_add_bldg_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
+    let _ = sandbox_add_bldg_button.set_attribute("type", "button");
+    let _ = sandbox_add_bldg_button.set_attribute("data-testid", "sandbox-add-building");
+    let _ = sandbox_add_bldg_button.set_attribute("style", "min-height: 34px; padding: 4px 8px;");
+    sandbox_add_bldg_button.set_text_content(Some("Add 3D building"));
+    let _ = sb_bldg_row.append_child(&sandbox_add_bldg_button);
+    let _ = sandbox_details.append_child(&sb_bldg_row);
+
+    let sb_tree_row = el(doc, "div");
+    let _ = sb_tree_row.set_attribute(
+        "style",
+        "display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px;",
+    );
+    let sandbox_tree_height_input =
+        make_num_input("sandbox-tree-height", "Tree height metres", "11");
+    let sandbox_tree_crown_input =
+        make_num_input("sandbox-tree-crown", "Crown diameter metres", "7");
+    let _ = sb_tree_row.append_child(&sandbox_tree_height_input);
+    let _ = sb_tree_row.append_child(&sandbox_tree_crown_input);
+
+    let dec_label = el(doc, "label");
+    let _ = dec_label.set_attribute(
+        "style",
+        "display: inline-flex; align-items: center; gap: 4px;",
+    );
+    let sandbox_tree_deciduous_checkbox: web_sys::HtmlInputElement =
+        el(doc, "input").dyn_into().expect("HtmlInputElement");
+    let _ = sandbox_tree_deciduous_checkbox.set_attribute("type", "checkbox");
+    let _ = sandbox_tree_deciduous_checkbox.set_attribute("data-testid", "sandbox-tree-deciduous");
+    sandbox_tree_deciduous_checkbox.set_checked(true);
+    let _ = dec_label.append_child(&sandbox_tree_deciduous_checkbox);
+    append_span(doc, &dec_label, "Deciduous");
+    let _ = sb_tree_row.append_child(&dec_label);
+
+    let sandbox_add_tree_button: web_sys::HtmlButtonElement =
+        el(doc, "button").dyn_into().expect("HtmlButtonElement");
+    let _ = sandbox_add_tree_button.set_attribute("type", "button");
+    let _ = sandbox_add_tree_button.set_attribute("data-testid", "sandbox-add-tree");
+    let _ = sandbox_add_tree_button.set_attribute("style", "min-height: 34px; padding: 4px 8px;");
+    sandbox_add_tree_button.set_text_content(Some("Add tree"));
+    let _ = sb_tree_row.append_child(&sandbox_add_tree_button);
+    let _ = sandbox_details.append_child(&sb_tree_row);
+
+    let sandbox_status_div = el(doc, "div");
+    let _ = sandbox_status_div.set_attribute("data-testid", "sandbox-status");
+    let _ = sandbox_status_div.set_attribute(
+        "style",
+        "display: none; margin-top: 6px; font-size: 12px; color: #2f855a;",
+    );
+    let _ = sandbox_details.append_child(&sandbox_status_div);
+    let _ = panel.append_child(&sandbox_details);
+
     let _ = root.append_child(&panel);
 
     let ui = DomUi {
@@ -1947,6 +2887,10 @@ fn build_dom_skeleton(
         play_button,
         share_link,
         sun_div,
+        local_time_div,
+        timezone_select,
+        sun_path_checkbox,
+        sun_path_summary_div,
         param_errors_container,
         load_data_button,
         verify_scene_div,
@@ -1959,6 +2903,8 @@ fn build_dom_skeleton(
         quality_legend_ul,
         toggle_grid_button,
         spatial_grid_container,
+        toggle_surface_solar_button,
+        surface_solar_container,
         building_buttons_wrapper,
         building_buttons_row,
         quality_inspector_container,
@@ -1970,7 +2916,31 @@ fn build_dom_skeleton(
         surface_azimuth_input,
         analysis_body_container,
         toggle_annual_button,
+        pvgis_climate_button,
         annual_container,
+        address_search_input,
+        address_search_button,
+        address_results_container,
+        basemap_select,
+        terrain_3d_checkbox,
+        auto_stream_checkbox,
+        catalog_preset_select,
+        catalog_url_input,
+        fetch_catalog_button,
+        catalog_status_div,
+        sandbox_override_height_input,
+        sandbox_apply_height_button,
+        sandbox_remove_button,
+        sandbox_bldg_width_input,
+        sandbox_bldg_depth_input,
+        sandbox_bldg_eaves_input,
+        sandbox_bldg_ridge_input,
+        sandbox_add_bldg_button,
+        sandbox_tree_height_input,
+        sandbox_tree_crown_input,
+        sandbox_tree_deciduous_checkbox,
+        sandbox_add_tree_button,
+        sandbox_status_div,
     };
 
     (map_container, ui)
@@ -2017,6 +2987,9 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
                 m.state.timestamp_utc = format_iso8601_utc(ms);
                 m.recompute_shadows();
                 m.recompute_analysis();
+                if m.surface_solar_open {
+                    m.recompute_surface_solar();
+                }
             }
             sync_map_and_dom(&model, &ui_clone);
         });
@@ -2047,6 +3020,9 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
                 m.state.timestamp_utc = format_iso8601_utc(ms);
                 m.recompute_shadows();
                 m.recompute_analysis();
+                if m.surface_solar_open {
+                    m.recompute_surface_solar();
+                }
             }
             sync_map_and_dom(&model, &ui_clone);
         });
@@ -2197,6 +3173,7 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
             let Some(file) = files.get(0) else {
                 return;
             };
+            let file_name = file.name();
             let generation = {
                 let mut m = model.borrow_mut();
                 m.request_generation = m.request_generation.wrapping_add(1);
@@ -2230,18 +3207,35 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
                     if m.request_generation != generation {
                         return;
                     }
-                    let fallback_origin = SceneOrigin {
+                    let fallback_origin = m.observation_point.unwrap_or(SceneOrigin {
                         lon: m.state.center.lon,
                         lat: m.state.center.lat,
-                    };
+                    });
                     let had_prior_scene = m.loaded_scene.is_some();
                     let clock = PerformanceClock;
-                    match import_provider_json(
-                        &raw_text,
-                        fallback_origin,
-                        m.loaded_scene.as_ref(),
-                        &clock,
-                    ) {
+                    let import_result = if is_wavefront_obj_payload(&file_name, &raw_text) {
+                        import_obj_massing(
+                            m.loaded_scene.as_ref(),
+                            &raw_text,
+                            fallback_origin,
+                            None,
+                        )
+                    } else if is_canopy_json_payload(&raw_text) {
+                        import_canopy_json(
+                            &raw_text,
+                            fallback_origin,
+                            m.loaded_scene.as_ref(),
+                            &clock,
+                        )
+                    } else {
+                        import_provider_json(
+                            &raw_text,
+                            fallback_origin,
+                            m.loaded_scene.as_ref(),
+                            &clock,
+                        )
+                    };
+                    match import_result {
                         Ok(loaded) => {
                             m.import_error = None;
                             m.scene_load_error = None;
@@ -2450,7 +3444,13 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
             let Some(b_id) = btn.get_attribute("data-building-id") else {
                 return;
             };
-            model.borrow_mut().selected_building_id = Some(b_id);
+            {
+                let mut m = model.borrow_mut();
+                m.selected_building_id = Some(b_id);
+                if m.surface_solar_open {
+                    m.recompute_surface_solar();
+                }
+            }
             sync_map_and_dom(&model, &ui_clone);
         });
         let _ = ui
@@ -2553,6 +3553,677 @@ fn wire_ui_events(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
             .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
         cb.forget();
     }
+
+    // 12. Timezone display selector & 3D sun-path compass toggle
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let zone = TimeDisplayZone::parse(&ui_clone.timezone_select.value());
+            {
+                let mut m = model.borrow_mut();
+                m.time_zone_mode = zone;
+                m.recompute_sun_path();
+            }
+            sync_map_and_dom(&model, &ui_clone);
+        });
+        let _ = ui
+            .timezone_select
+            .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let checked = ui_clone.sun_path_checkbox.checked();
+            {
+                let mut m = model.borrow_mut();
+                m.sun_path_on = checked;
+                m.recompute_sun_path();
+            }
+            sync_map_and_dom(&model, &ui_clone);
+        });
+        let _ = ui
+            .sun_path_checkbox
+            .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+
+    // 13. 3D roof & facade solar heatmap toggle
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            {
+                let mut m = model.borrow_mut();
+                m.surface_solar_open = !m.surface_solar_open;
+                m.recompute_surface_solar();
+            }
+            sync_map_and_dom(&model, &ui_clone);
+        });
+        let _ = ui
+            .toggle_surface_solar_button
+            .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+
+    // 14. EU JRC PVGIS TMY climate calibration load / reset button
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let fetch_target = {
+                let mut m = model.borrow_mut();
+                if m.climate_loading {
+                    return;
+                }
+                if m.climate_profile.is_some() {
+                    m.climate_profile = None;
+                    m.climate_error = None;
+                    m.annual_cache_key = None;
+                    m.recompute_analysis();
+                    None
+                } else {
+                    let Some(obs) = m.observation_point else {
+                        return;
+                    };
+                    let (year, _) = utc_year_month(m.timestamp_ms);
+                    let elev_m = m
+                        .loaded_scene
+                        .as_ref()
+                        .and_then(|ls| ls.terrain.as_ref())
+                        .and_then(|g| {
+                            opensun_terrain::sample_elevation(&g.grid, obs.lon, obs.lat).ok()
+                        })
+                        .unwrap_or(0.0);
+                    m.climate_loading = true;
+                    m.climate_error = None;
+                    Some((obs, elev_m, year))
+                }
+            };
+            sync_map_and_dom(&model, &ui_clone);
+            let Some((obs, elev_m, year)) = fetch_target else {
+                return;
+            };
+
+            let url = build_pvgis_mrcalc_url(obs.lat, obs.lon);
+            let model_async = Rc::clone(&model);
+            let ui_async = clone_dom_ui(&ui_clone);
+            wasm_bindgen_futures::spawn_local(async move {
+                let res = fetchTextWithTimeout(&url, "GET", None, 15_000.0).await;
+                {
+                    let mut m = model_async.borrow_mut();
+                    m.climate_loading = false;
+                    if js_bool(&res, "ok") {
+                        let status = js_f64(&res, "status").unwrap_or(0.0) as u16;
+                        let text = js_string(&res, "text").unwrap_or_default();
+                        if (200..300).contains(&status) {
+                            match parse_pvgis_monthly_json(
+                                &text, obs.lat, obs.lon, elev_m, year, None,
+                            ) {
+                                Ok(profile) => {
+                                    m.climate_profile = Some(profile);
+                                    m.climate_error = None;
+                                    m.annual_cache_key = None;
+                                    m.recompute_analysis();
+                                }
+                                Err(f) => {
+                                    m.climate_error = Some(f.display_text());
+                                }
+                            }
+                        } else {
+                            m.climate_error = Some(format!("HTTP {status} from PVGIS endpoint"));
+                        }
+                    } else {
+                        let err = js_string(&res, "error")
+                            .unwrap_or_else(|| "network error fetching PVGIS TMY".to_string());
+                        m.climate_error = Some(err);
+                    }
+                }
+                sync_map_and_dom(&model_async, &ui_async);
+            });
+        });
+        let _ = ui
+            .pvgis_climate_button
+            .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+
+    // 15. Address geocoding search & hit selection
+    {
+        let run_search = {
+            let model = Rc::clone(model_rc);
+            let ui_clone = clone_dom_ui(ui);
+            Rc::new(move || {
+                let query = ui_clone.address_search_input.value();
+                let Some(url) = build_nominatim_search_url(&query) else {
+                    return;
+                };
+                {
+                    let mut m = model.borrow_mut();
+                    if m.geocoder_loading {
+                        return;
+                    }
+                    m.geocoder_loading = true;
+                    m.geocoder_error = None;
+                    m.geocoder_hits.clear();
+                }
+                sync_map_and_dom(&model, &ui_clone);
+
+                let model_async = Rc::clone(&model);
+                let ui_async = clone_dom_ui(&ui_clone);
+                wasm_bindgen_futures::spawn_local(async move {
+                    let res = fetchTextWithTimeout(&url, "GET", None, 10_000.0).await;
+                    {
+                        let mut m = model_async.borrow_mut();
+                        m.geocoder_loading = false;
+                        if js_bool(&res, "ok") {
+                            let status = js_f64(&res, "status").unwrap_or(0.0) as u16;
+                            let text = js_string(&res, "text").unwrap_or_default();
+                            if (200..300).contains(&status) {
+                                match parse_geocoder_json(&text) {
+                                    Ok(hits) => {
+                                        if hits.is_empty() {
+                                            m.geocoder_error =
+                                                Some("no matching locations found".to_string());
+                                        } else {
+                                            m.geocoder_hits = hits;
+                                        }
+                                    }
+                                    Err(e) => m.geocoder_error = Some(e),
+                                }
+                            } else {
+                                m.geocoder_error =
+                                    Some(format!("HTTP {status} from geocoding service"));
+                            }
+                        } else {
+                            m.geocoder_error = Some(
+                                js_string(&res, "error")
+                                    .unwrap_or_else(|| "geocoder request failed".to_string()),
+                            );
+                        }
+                    }
+                    sync_map_and_dom(&model_async, &ui_async);
+                });
+            })
+        };
+
+        let run_click = Rc::clone(&run_search);
+        let cb_click = Closure::<dyn FnMut()>::new(move || run_click());
+        let _ = ui
+            .address_search_button
+            .add_event_listener_with_callback("click", cb_click.as_ref().unchecked_ref());
+        cb_click.forget();
+
+        let run_key = Rc::clone(&run_search);
+        let cb_key = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
+            if js_string(ev.as_ref(), "key").as_deref() == Some("Enter") {
+                ev.prevent_default();
+                run_key();
+            }
+        });
+        let _ = ui
+            .address_search_input
+            .add_event_listener_with_callback("keydown", cb_key.as_ref().unchecked_ref());
+        cb_key.forget();
+    }
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |ev: web_sys::Event| {
+            let Some(target) = ev.target() else {
+                return;
+            };
+            let Ok(target_el) = target.dyn_into::<web_sys::Element>() else {
+                return;
+            };
+            let Ok(Some(btn)) = target_el.closest("[data-geocoder-idx]") else {
+                return;
+            };
+            let Some(idx_str) = btn.get_attribute("data-geocoder-idx") else {
+                return;
+            };
+            let Ok(idx) = idx_str.parse::<usize>() else {
+                return;
+            };
+            let fly_target = {
+                let mut m = model.borrow_mut();
+                let Some(hit) = m.geocoder_hits.get(idx).cloned() else {
+                    return;
+                };
+                let lat_s = format!("{:.6}", hit.lat);
+                let lon_s = format!("{:.6}", hit.lon);
+                ui_clone.obs_lat_input.set_value(&lat_s);
+                ui_clone.obs_lon_input.set_value(&lon_s);
+                m.lat_input = lat_s;
+                m.lon_input = lon_s;
+                m.observation_point = Some(SceneOrigin {
+                    lon: hit.lon,
+                    lat: hit.lat,
+                });
+                m.state.center = Center {
+                    lat: hit.lat,
+                    lon: hit.lon,
+                };
+                m.state.zoom = 17.0;
+                m.recompute_analysis();
+                (m.map_handle.clone(), hit.lon, hit.lat)
+            };
+            if !fly_target.0.is_null() && !fly_target.0.is_undefined() {
+                flyToCenter(&fly_target.0, fly_target.1, fly_target.2, 17.0);
+            }
+            sync_map_and_dom(&model, &ui_clone);
+            maybe_trigger_auto_stream(&model, &ui_clone);
+        });
+        let _ = ui
+            .address_results_container
+            .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+
+    // 16. Basemap style switch, 3D terrain relief toggle, and viewport auto-stream toggle
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let street = ui_clone.basemap_select.value() == "street";
+            let map_handle = {
+                let mut m = model.borrow_mut();
+                m.street_basemap_active = street;
+                m.map_handle.clone()
+            };
+            if !map_handle.is_null() && !map_handle.is_undefined() {
+                setBasemapStyle(
+                    &map_handle,
+                    if street { STREET_STYLE_URL } else { STYLE_URL },
+                );
+            }
+            sync_map_and_dom(&model, &ui_clone);
+        });
+        let _ = ui
+            .basemap_select
+            .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let enabled = ui_clone.terrain_3d_checkbox.checked();
+            let map_handle = {
+                let mut m = model.borrow_mut();
+                m.terrain_3d_on = enabled;
+                m.map_handle.clone()
+            };
+            if !map_handle.is_null() && !map_handle.is_undefined() {
+                setTerrain3d(&map_handle, enabled, if enabled { 45.0 } else { 0.0 });
+            }
+            sync_map_and_dom(&model, &ui_clone);
+        });
+        let _ = ui
+            .terrain_3d_checkbox
+            .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let enabled = ui_clone.auto_stream_checkbox.checked();
+            {
+                let mut m = model.borrow_mut();
+                m.auto_stream_on = enabled;
+                if !enabled {
+                    m.last_stream_tile_key = None;
+                }
+            }
+            sync_map_and_dom(&model, &ui_clone);
+            if enabled {
+                maybe_trigger_auto_stream(&model, &ui_clone);
+            }
+        });
+        let _ = ui
+            .auto_stream_checkbox
+            .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+
+    // 17. Open 3D LoD2 / Canopy Height Model catalog fetcher
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            if let Some(preset) = CatalogPreset::parse(&ui_clone.catalog_preset_select.value()) {
+                model.borrow_mut().catalog_preset = preset;
+                sync_map_and_dom(&model, &ui_clone);
+            }
+        });
+        let _ = ui
+            .catalog_preset_select
+            .add_event_listener_with_callback("change", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let custom_url = ui_clone.catalog_url_input.value();
+            let resolved = {
+                let mut m = model.borrow_mut();
+                if m.catalog_loading {
+                    return;
+                }
+                let center = m.observation_point.unwrap_or(SceneOrigin {
+                    lon: m.state.center.lon,
+                    lat: m.state.center.lat,
+                });
+                let bbox = bbox_around(center.lon, center.lat, 250.0);
+                match resolve_catalog_url(m.catalog_preset, &custom_url, bbox) {
+                    Ok(url) => {
+                        m.catalog_loading = true;
+                        m.catalog_status = None;
+                        Some((url, center))
+                    }
+                    Err(msg) => {
+                        m.catalog_status = Some(format!("Catalog error: {msg}"));
+                        None
+                    }
+                }
+            };
+            sync_map_and_dom(&model, &ui_clone);
+            let Some((url, center)) = resolved else {
+                return;
+            };
+
+            let model_async = Rc::clone(&model);
+            let ui_async = clone_dom_ui(&ui_clone);
+            wasm_bindgen_futures::spawn_local(async move {
+                let res = fetchTextWithTimeout(&url, "GET", None, 20_000.0).await;
+                {
+                    let mut m = model_async.borrow_mut();
+                    m.catalog_loading = false;
+                    if js_bool(&res, "ok") {
+                        let status = js_f64(&res, "status").unwrap_or(0.0) as u16;
+                        let text = js_string(&res, "text").unwrap_or_default();
+                        if (200..300).contains(&status) {
+                            let clock = PerformanceClock;
+                            let imported = if is_canopy_json_payload(&text) {
+                                import_canopy_json(&text, center, m.loaded_scene.as_ref(), &clock)
+                            } else {
+                                import_provider_json(&text, center, m.loaded_scene.as_ref(), &clock)
+                            };
+                            match imported {
+                                Ok(loaded) => {
+                                    let b_cnt = loaded.building_count;
+                                    let v_cnt = loaded.vegetation_count;
+                                    m.set_loaded_scene(loaded);
+                                    m.catalog_status = Some(format!(
+                                        "Catalog merged: {b_cnt} building(s), {v_cnt} vegetation obstacle(s)"
+                                    ));
+                                }
+                                Err(f) => {
+                                    m.catalog_status =
+                                        Some(format!("Catalog parse failed: {}", f.display_text()));
+                                }
+                            }
+                        } else {
+                            m.catalog_status = Some(format!("Catalog HTTP {status} from endpoint"));
+                        }
+                    } else {
+                        let err = js_string(&res, "error")
+                            .unwrap_or_else(|| "catalog network error".to_string());
+                        m.catalog_status = Some(format!("Catalog fetch failed: {err}"));
+                    }
+                }
+                sync_map_and_dom(&model_async, &ui_async);
+            });
+        });
+        let _ = ui
+            .fetch_catalog_button
+            .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+
+    // 18. Digital Twin Sandbox actions (override height, demolish, add 3D building, add tree)
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let Ok(h) = ui_clone
+                .sandbox_override_height_input
+                .value()
+                .parse::<f64>()
+            else {
+                return;
+            };
+            {
+                let mut m = model.borrow_mut();
+                let (Some(loaded), Some(sel_id)) =
+                    (m.loaded_scene.clone(), m.selected_building_id.clone())
+                else {
+                    return;
+                };
+                match override_building_height(&loaded, &sel_id, h) {
+                    Ok(next) => {
+                        m.set_loaded_scene(next);
+                        m.sandbox_status = Some(format!(
+                            "Updated {sel_id} height to {h:.1} m (user-sandbox)"
+                        ));
+                    }
+                    Err(f) => {
+                        m.sandbox_status = Some(format!("Sandbox error: {}", f.display_text()));
+                    }
+                }
+            }
+            sync_map_and_dom(&model, &ui_clone);
+        });
+        let _ = ui
+            .sandbox_apply_height_button
+            .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            {
+                let mut m = model.borrow_mut();
+                let (Some(loaded), Some(sel_id)) =
+                    (m.loaded_scene.clone(), m.selected_building_id.clone())
+                else {
+                    return;
+                };
+                match remove_scene_obstacle(&loaded, &sel_id) {
+                    Ok(next) => {
+                        m.selected_building_id = None;
+                        m.set_loaded_scene(next);
+                        m.sandbox_status = Some(format!("Demolished {sel_id} (user-sandbox)"));
+                    }
+                    Err(f) => {
+                        m.sandbox_status = Some(format!("Sandbox error: {}", f.display_text()));
+                    }
+                }
+            }
+            sync_map_and_dom(&model, &ui_clone);
+        });
+        let _ = ui
+            .sandbox_remove_button
+            .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let Ok(w) = ui_clone.sandbox_bldg_width_input.value().parse::<f64>() else {
+                return;
+            };
+            let Ok(d) = ui_clone.sandbox_bldg_depth_input.value().parse::<f64>() else {
+                return;
+            };
+            let Ok(eaves) = ui_clone.sandbox_bldg_eaves_input.value().parse::<f64>() else {
+                return;
+            };
+            let ridge = ui_clone
+                .sandbox_bldg_ridge_input
+                .value()
+                .parse::<f64>()
+                .ok()
+                .filter(|&r| r.is_finite() && r > eaves);
+            {
+                let mut m = model.borrow_mut();
+                let anchor = m.observation_point.unwrap_or(SceneOrigin {
+                    lon: m.state.center.lon,
+                    lat: m.state.center.lat,
+                });
+                let spec = SandboxBuildingSpec {
+                    id: None,
+                    lon: anchor.lon,
+                    lat: anchor.lat,
+                    width_metres: w,
+                    depth_metres: d,
+                    azimuth_deg: 0.0,
+                    eaves_height_metres: eaves,
+                    ridge_height_metres: ridge,
+                };
+                match add_sandbox_building(m.loaded_scene.as_ref(), &spec, anchor) {
+                    Ok(next) => {
+                        let total = next.building_count;
+                        m.set_loaded_scene(next);
+                        m.sandbox_status = Some(format!(
+                            "Added proposed 3D building ({total} total in scene)"
+                        ));
+                    }
+                    Err(f) => {
+                        m.sandbox_status = Some(format!("Sandbox error: {}", f.display_text()));
+                    }
+                }
+            }
+            sync_map_and_dom(&model, &ui_clone);
+        });
+        let _ = ui
+            .sandbox_add_bldg_button
+            .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+    {
+        let model = Rc::clone(model_rc);
+        let ui_clone = clone_dom_ui(ui);
+        let cb = Closure::<dyn FnMut()>::new(move || {
+            let Ok(h) = ui_clone.sandbox_tree_height_input.value().parse::<f64>() else {
+                return;
+            };
+            let Ok(crown) = ui_clone.sandbox_tree_crown_input.value().parse::<f64>() else {
+                return;
+            };
+            let deciduous = ui_clone.sandbox_tree_deciduous_checkbox.checked();
+            {
+                let mut m = model.borrow_mut();
+                let anchor = m.observation_point.unwrap_or(SceneOrigin {
+                    lon: m.state.center.lon,
+                    lat: m.state.center.lat,
+                });
+                let spec = SandboxTreeSpec {
+                    id: None,
+                    lon: anchor.lon,
+                    lat: anchor.lat,
+                    height_metres: h,
+                    crown_diameter_metres: crown,
+                    deciduous,
+                };
+                match add_sandbox_tree(m.loaded_scene.as_ref(), &spec, anchor) {
+                    Ok(next) => {
+                        let total = next.vegetation_count;
+                        m.set_loaded_scene(next);
+                        m.sandbox_status = Some(format!(
+                            "Added proposed tree ({total} vegetation obstacle(s) in scene)"
+                        ));
+                    }
+                    Err(f) => {
+                        m.sandbox_status = Some(format!("Sandbox error: {}", f.display_text()));
+                    }
+                }
+            }
+            sync_map_and_dom(&model, &ui_clone);
+        });
+        let _ = ui
+            .sandbox_add_tree_button
+            .add_event_listener_with_callback("click", cb.as_ref().unchecked_ref());
+        cb.forget();
+    }
+}
+
+fn maybe_trigger_auto_stream(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
+    let stream_job = {
+        let mut m = model_rc.borrow_mut();
+        if !m.auto_stream_on
+            || m.state.zoom < AUTO_STREAM_MIN_ZOOM
+            || m.state.scene.is_some()
+            || m.scene_loading
+        {
+            return;
+        }
+        let lat = m.state.center.lat;
+        let lon = m.state.center.lon;
+        let tile_key = ((lat * 200.0).round() as i64, (lon * 200.0).round() as i64);
+        if m.last_stream_tile_key == Some(tile_key) {
+            return;
+        }
+        m.last_stream_tile_key = Some(tile_key);
+        if let Some(pos) = m.stream_tile_cache.iter().position(|(k, _)| *k == tile_key) {
+            let entry = m.stream_tile_cache.remove(pos);
+            let cached_scene = entry.1.clone();
+            m.stream_tile_cache.push(entry);
+            m.scene_load_error = None;
+            m.set_loaded_scene(cached_scene);
+            None
+        } else {
+            m.request_generation = m.request_generation.wrapping_add(1);
+            m.scene_loading = true;
+            m.scene_load_error = None;
+            Some((m.request_generation, tile_key, lon, lat))
+        }
+    };
+    sync_map_and_dom(model_rc, ui);
+    let Some((generation, tile_key, lon, lat)) = stream_job else {
+        return;
+    };
+
+    let model_async = Rc::clone(model_rc);
+    let ui_async = clone_dom_ui(ui);
+    wasm_bindgen_futures::spawn_local(async move {
+        let bbox = bbox_around(lon, lat, 500.0);
+        let opts = SceneLoadOptions::new(bbox);
+        let overpass = BrowserOverpassTransport;
+        let dem = BrowserDemTransport;
+        let dem_opt = if canDecodeImages() { Some(&dem) } else { None };
+        let clock = PerformanceClock;
+        let result = load_scene(&opts, &overpass, dem_opt, &clock).await;
+
+        {
+            let mut m = model_async.borrow_mut();
+            if m.request_generation != generation {
+                return;
+            }
+            m.scene_loading = false;
+            match result {
+                Ok(loaded) => {
+                    m.scene_load_error = None;
+                    m.stream_tile_cache.retain(|(k, _)| *k != tile_key);
+                    if m.stream_tile_cache.len() >= MAX_STREAM_TILE_CACHE {
+                        m.stream_tile_cache.remove(0);
+                    }
+                    m.stream_tile_cache.push((tile_key, loaded.clone()));
+                    m.set_loaded_scene(loaded);
+                }
+                Err(failure) => {
+                    m.scene_load_error = Some(failure.display_text());
+                }
+            }
+        }
+        sync_map_and_dom(&model_async, &ui_async);
+    });
 }
 
 fn wire_diagnostics_global(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
@@ -2564,9 +4235,14 @@ fn wire_diagnostics_global(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
             let attr_div = attr_el.clone();
             wasm_bindgen_futures::future_to_promise(async move {
                 // Read map camera & renderedFeatureCount BEFORE sampleFrames moves the camera!
-                let (map_loaded, map_handle) = {
+                let (map_loaded, map_handle, active_style_url) = {
                     let m = model.borrow();
-                    (m.map_loaded, m.map_handle.clone())
+                    let s = if m.street_basemap_active {
+                        STREET_STYLE_URL
+                    } else {
+                        STYLE_URL
+                    };
+                    (m.map_loaded, m.map_handle.clone(), s)
                 };
                 let attribution = attr_div
                     .text_content()
@@ -2588,7 +4264,7 @@ fn wire_diagnostics_global(model_rc: &Rc<RefCell<AppModel>>, ui: &DomUi) {
 
                 let map_diag = MapDiag {
                     loaded: map_loaded,
-                    style_url: Some(STYLE_URL.to_string()),
+                    style_url: Some(active_style_url.to_string()),
                     attribution,
                     rendered_feature_count,
                     camera,
@@ -2838,6 +4514,33 @@ pub fn boot() -> Result<(), JsValue> {
         pushed_grid_version: None,
         playback_interval_id: None,
         playback_tick_closure: None,
+        street_basemap_active: false,
+        terrain_3d_on: false,
+        auto_stream_on: false,
+        stream_tile_cache: Vec::new(),
+        last_stream_tile_key: None,
+        surface_solar_open: false,
+        surface_solar: None,
+        surface_solar_error: None,
+        surface_solar_geojson_str: empty_feature_collection().to_string(),
+        surface_3d_vertices: Vec::new(),
+        surface_3d_version: 0,
+        pushed_surface_3d_version: None,
+        time_zone_mode: TimeDisplayZone::SolarByLongitude,
+        sun_path_on: false,
+        sun_path_geojson_str: empty_feature_collection().to_string(),
+        sun_path_summary: None,
+        pushed_sun_path_key: None,
+        geocoder_loading: false,
+        geocoder_hits: Vec::new(),
+        geocoder_error: None,
+        catalog_preset: CatalogPreset::ThreeDBagNetherlands,
+        catalog_loading: false,
+        catalog_status: None,
+        sandbox_status: None,
+        climate_loading: false,
+        climate_profile: None,
+        climate_error: None,
     };
 
     if let Some(scene_id) = initial_model.state.scene.clone()
@@ -2901,6 +4604,7 @@ pub fn boot() -> Result<(), JsValue> {
                 m.state.zoom = zoom;
             }
             sync_map_and_dom(&model, &ui_clone);
+            maybe_trigger_auto_stream(&model, &ui_clone);
         })
     };
 
