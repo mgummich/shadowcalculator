@@ -12,7 +12,8 @@ fn bad<T>(detail: impl Into<String>) -> OpenSunResult<T> {
     Err(Failure::malformed(detail))
 }
 
-fn non_blank_str(v: Option<&Value>) -> Option<String> {
+/// Extract a trimmed non-empty string from an optional JSON value.
+pub fn json_non_blank_str(v: Option<&Value>) -> Option<String> {
     let s = v?.as_str()?.trim();
     if s.is_empty() {
         None
@@ -21,9 +22,17 @@ fn non_blank_str(v: Option<&Value>) -> Option<String> {
     }
 }
 
-fn finite_num(v: Option<&Value>) -> Option<f64> {
-    let n = v?.as_f64()?;
-    if n.is_finite() { Some(n) } else { None }
+/// Extract a finite `f64` from an optional JSON value.
+pub fn json_finite_f64(v: Option<&Value>) -> Option<f64> {
+    v?.as_f64().filter(|n| n.is_finite())
+}
+
+/// Render a JSON scalar or value for human-readable boundary diagnostics without extra quotes on strings.
+pub fn json_value_display(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    }
 }
 
 fn parse_position(v: &Value, at: &str) -> OpenSunResult<Position> {
@@ -168,10 +177,10 @@ fn parse_source(v: Option<&Value>, at: &str) -> OpenSunResult<Source> {
     let Some(obj) = v.and_then(Value::as_object) else {
         return bad(format!("{at}: missing provenance"));
     };
-    let Some(provider) = non_blank_str(obj.get("provider")) else {
+    let Some(provider) = json_non_blank_str(obj.get("provider")) else {
         return bad(format!("{at}.provider: missing"));
     };
-    let Some(source_id) = non_blank_str(obj.get("sourceId")) else {
+    let Some(source_id) = json_non_blank_str(obj.get("sourceId")) else {
         return bad(format!("{at}.sourceId: missing"));
     };
     Ok(Source {
@@ -200,17 +209,17 @@ pub fn parse_building_obstacle(input: &Value) -> OpenSunResult<BuildingObstacle>
     let Some(obj) = input.as_object() else {
         return bad("building: expected an object");
     };
-    let Some(id) = non_blank_str(obj.get("id")) else {
+    let Some(id) = json_non_blank_str(obj.get("id")) else {
         return bad("building.id: missing or blank");
     };
     let footprint = parse_footprint_value(
         obj.get("footprint").unwrap_or(&Value::Null),
         &format!("building[{id}].footprint"),
     )?;
-    let Some(base_height) = finite_num(obj.get("baseHeight")) else {
+    let Some(base_height) = json_finite_f64(obj.get("baseHeight")) else {
         return bad(format!("building[{id}].baseHeight: missing or non-finite"));
     };
-    let Some(roof_height) = finite_num(obj.get("roofHeight")) else {
+    let Some(roof_height) = json_finite_f64(obj.get("roofHeight")) else {
         return bad(format!("building[{id}].roofHeight: missing or non-finite"));
     };
     if roof_height <= base_height {
@@ -252,19 +261,19 @@ pub fn parse_vegetation_obstacle(
     let Some(obj) = input.as_object() else {
         return bad("vegetation: expected an object");
     };
-    let Some(id) = non_blank_str(obj.get("id")) else {
+    let Some(id) = json_non_blank_str(obj.get("id")) else {
         return bad("vegetation.id: missing or blank");
     };
     let geometry = parse_geometry_value(
         obj.get("geometry").unwrap_or(&Value::Null),
         &format!("vegetation[{id}].geometry"),
     )?;
-    let Some(base_height) = finite_num(obj.get("baseHeight")) else {
+    let Some(base_height) = json_finite_f64(obj.get("baseHeight")) else {
         return bad(format!(
             "vegetation[{id}].baseHeight: missing or non-finite"
         ));
     };
-    let Some(top_height) = finite_num(obj.get("topHeight")) else {
+    let Some(top_height) = json_finite_f64(obj.get("topHeight")) else {
         return bad(format!("vegetation[{id}].topHeight: missing or non-finite"));
     };
     if top_height <= base_height {
@@ -275,7 +284,7 @@ pub fn parse_vegetation_obstacle(
     let Some(trans_obj) = obj.get("transmission").and_then(Value::as_object) else {
         return bad(format!("vegetation[{id}].transmission: missing"));
     };
-    let Some(direct) = finite_num(trans_obj.get("direct")) else {
+    let Some(direct) = json_finite_f64(trans_obj.get("direct")) else {
         return bad(format!(
             "vegetation[{id}].transmission.direct: missing or non-finite"
         ));

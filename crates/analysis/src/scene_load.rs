@@ -33,6 +33,8 @@ pub const OVERTURE_LICENCE: &str =
 pub const CITYJSON_LABEL: &str = "CityJSON / LoD2 document";
 pub const CITYJSON_URL: &str = "https://www.cityjson.org/specs/";
 pub const CITYJSON_LICENCE: &str = "Per-dataset: see the document's own metadata";
+/// Maximum raw JSON payload accepted by [`import_provider_json`] (`64 MiB`), matching the browser file-import cap.
+pub const MAX_IMPORT_JSON_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -589,6 +591,12 @@ pub fn import_provider_json(
     existing: Option<&LoadedScene>,
     clock: &dyn Clock,
 ) -> OpenSunResult<LoadedScene> {
+    if raw_json_text.len() > MAX_IMPORT_JSON_BYTES {
+        return Err(Failure::malformed(format!(
+            "JSON document size ({:.1} MiB) exceeds 64 MiB import limit",
+            (raw_json_text.len() as f64) / (1024.0 * 1024.0)
+        )));
+    }
     let t0 = clock.now_ms();
     let val: Value = serde_json::from_str(raw_json_text)
         .map_err(|e| Failure::malformed(format!("invalid JSON document: {e}")))?;

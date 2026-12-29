@@ -2,13 +2,13 @@
 //! irradiation, and seasonal/annual solar summary.
 
 use crate::clock::Clock;
-use crate::geo::{SolarDay, solar_day_window};
+use crate::geo::{SolarDay, solar_day_sample_bounds, solar_day_window};
 use crate::scene_load::{LoadedScene, SourceInfo};
 use opensun_data_model::{Failure, OpenSunResult};
 use opensun_shadow_cpu::{
     AnnualExposure, AnnualExposureRequest, AnnualSamplingMode, Exposure, ExposureRequest, Interval,
-    Observer, PointVisibility, When, annual_exposure, point_exposure_in_window,
-    point_sun_visibility,
+    Observer, PointVisibility, PreparedScene, annual_exposure,
+    point_visibility_and_exposure_in_window, update_exposure_instant,
 };
 use opensun_solar::SurfaceOrientation;
 use serde::{Deserialize, Serialize};
@@ -92,25 +92,10 @@ pub fn analyze_point(
     let day = solar_day_window(r.lon, r.timestamp);
     let terrain = r.loaded.terrain.as_ref();
 
-    let tv0 = clock.now_ms();
-    let visibility = point_sun_visibility(
-        &r.loaded.scene,
-        &observer,
-        When::Timestamp(r.timestamp),
-        terrain,
-    )?;
-    let visibility_ms = (clock.now_ms() - tv0).max(0.0);
-
-    let te0 = clock.now_ms();
+    let t0 = clock.now_ms();
     let step_ms = interval_minutes * 60_000.0;
-    let half_ms = step_ms / 2.0;
-    let (sample_start, sample_end) = if step_ms <= day.end - day.start {
-        let eps_ms = (half_ms * 1e-6).min(1.0);
-        (day.start + half_ms, (day.end - half_ms) + eps_ms)
-    } else {
-        (day.start, day.end)
-    };
-    let exposure = point_exposure_in_window(
+    let (sample_start, sample_end) = solar_day_sample_bounds(day, step_ms);
+    let (visibility, exposure) = point_visibility_and_exposure_in_window(
         &r.loaded.scene,
         &ExposureRequest {
             observer,
@@ -125,7 +110,7 @@ pub fn analyze_point(
         }),
         terrain,
     )?;
-    let exposure_ms = (clock.now_ms() - te0).max(0.0);
+    let exposure_ms = (clock.now_ms() - t0).max(0.0);
 
     let failures = dedupe_failures(&visibility.limitations, &exposure.limitations);
 
@@ -138,8 +123,52 @@ pub fn analyze_point(
         sources: r.loaded.sources.clone(),
         failures,
         timings_ms: AnalysisTimingsMs {
-            visibility: visibility_ms,
+            visibility: 0.0,
             exposure: exposure_ms,
+        },
+    })
+}
+
+/// Fast interactive update of an existing [`PointAnalysis`] at a new `timestamp` within the same
+/// solar day, reusing `prepared` and the already-integrated daily `Exposure` curve.
+pub fn update_point_analysis_instant(
+    prev: &PointAnalysis,
+    loaded: &LoadedScene,
+    prepared: &PreparedScene,
+    lon: f64,
+    lat: f64,
+    timestamp: f64,
+    clock: &dyn Clock,
+) -> OpenSunResult<PointAnalysis> {
+    let observer = Observer {
+        lon,
+        lat,
+        height_above_ground: prev.observer_height_metres,
+        surface: prev.surface,
+        linke_turbidity: None,
+    };
+    let t0 = clock.now_ms();
+    let (visibility, exposure) = update_exposure_instant(
+        &loaded.scene,
+        prepared,
+        &prev.exposure,
+        &observer,
+        timestamp,
+        loaded.terrain.as_ref(),
+    )?;
+    let vis_ms = (clock.now_ms() - t0).max(0.0);
+    let failures = dedupe_failures(&visibility.limitations, &exposure.limitations);
+    Ok(PointAnalysis {
+        visibility,
+        exposure,
+        observer_height_metres: prev.observer_height_metres,
+        surface: prev.surface,
+        day: prev.day,
+        sources: prev.sources.clone(),
+        failures,
+        timings_ms: AnalysisTimingsMs {
+            visibility: vis_ms,
+            exposure: prev.timings_ms.exposure,
         },
     })
 }

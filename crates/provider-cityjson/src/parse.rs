@@ -11,7 +11,7 @@ use crate::geometry::{
 use opensun_data_model::{
     BuildingCandidate, DataQualityIssue, DataQualityLevel, DataSourceRef, Failure, Footprint,
     HeightMethod, HeightResult, OpenSunResult, Position, RoofResult, RoofShape, data_quality,
-    is_roof_shape, parse_roof_shape_tag,
+    is_roof_shape, json_value_display, parse_roof_shape_tag,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -42,13 +42,6 @@ impl Default for CityJsonParseOptions {
 pub struct CityJsonParseResult {
     pub candidates: Vec<BuildingCandidate>,
     pub failures: Vec<Failure>,
-}
-
-fn value_display(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
 }
 
 fn leading_lod(text: &str) -> Option<i64> {
@@ -140,7 +133,7 @@ fn select_geometry<'a>(
         Some("MultiSurface") => SurfaceGeometryType::MultiSurface,
         _ => {
             let type_str = raw_type
-                .map(value_display)
+                .map(json_value_display)
                 .unwrap_or_else(|| "undefined".to_string());
             let lod_str = lod
                 .map(Value::to_string)
@@ -165,7 +158,10 @@ struct ZRange {
     max: f64,
 }
 
-fn z_range(surfaces: &[RawSurface], vertices: &[RealVertex]) -> Option<ZRange> {
+fn z_range<'a>(
+    surfaces: impl IntoIterator<Item = &'a RawSurface>,
+    vertices: &[RealVertex],
+) -> Option<ZRange> {
     let mut min = f64::INFINITY;
     let mut max = f64::NEG_INFINITY;
     let mut any = false;
@@ -384,16 +380,15 @@ struct RoofDeriveInput<'a> {
 }
 
 fn derive_roof(input: RoofDeriveInput<'_>) -> OpenSunResult<Option<RoofResult>> {
-    let roof_surfaces: Vec<RawSurface> = input
+    let roof_surfaces: Vec<&RawSurface> = input
         .surfaces
         .iter()
         .filter(|s| s.semantic_type.as_deref() == Some("RoofSurface"))
-        .cloned()
         .collect();
     if roof_surfaces.is_empty() {
         return Ok(None);
     }
-    let Some(range) = z_range(&roof_surfaces, input.vertices) else {
+    let Some(range) = z_range(roof_surfaces.iter().copied(), input.vertices) else {
         return Ok(None);
     };
 
@@ -419,7 +414,7 @@ fn derive_roof(input: RoofDeriveInput<'_>) -> OpenSunResult<Option<RoofResult>> 
         .and_then(|h| (ridge_above_ground > h.value).then_some(ridge_above_ground));
     let faces_3d = if is_lod2_or_higher && !flat && ridge_height.is_some() {
         let mut faces = Vec::with_capacity(roof_surfaces.len());
-        for (i, surface) in roof_surfaces.iter().enumerate() {
+        for (i, &surface) in roof_surfaces.iter().enumerate() {
             faces.push(surface_to_polygon_rings_3d(
                 surface,
                 input.vertices,
@@ -462,22 +457,19 @@ fn resolve_parent_id(
     id: &str,
     obj: &CityObjectRaw<'_>,
     all: &BTreeMap<String, CityObjectRaw<'_>>,
+    parent_by_child: &BTreeMap<&str, &str>,
 ) -> Option<String> {
     if let Some(parent_id) = obj.parents.first()
         && all.contains_key(parent_id)
     {
         return Some(parent_id.clone());
     }
-    for (cand_id, cand) in all {
-        if cand.obj_type == "Building" && cand.children.iter().any(|c| c == id) {
-            return Some(cand_id.clone());
-        }
-    }
-    None
+    parent_by_child.get(id).map(|s| (*s).to_string())
 }
 
 struct DocParseContext<'a> {
     all: &'a BTreeMap<String, CityObjectRaw<'a>>,
+    parent_by_child: &'a BTreeMap<&'a str, &'a str>,
     vertices: &'a [RealVertex],
     crs: CrsSpec,
     dataset: Option<&'a str>,
@@ -550,7 +542,7 @@ fn process_object(
     let mut is_part = false;
     let mut parent_id = None;
     if obj.obj_type == "BuildingPart" {
-        let Some(pid) = resolve_parent_id(id, obj, doc.all) else {
+        let Some(pid) = resolve_parent_id(id, obj, doc.all, doc.parent_by_child) else {
             out.failures.push(Failure::malformed(format!(
                 "{id}: BuildingPart has no resolvable parent Building"
             )));
@@ -567,13 +559,14 @@ fn process_object(
         version: Some(doc.doc_version.to_string()),
     };
 
-    let non_roof_surfaces: Vec<RawSurface> = selected
-        .surfaces
-        .iter()
-        .filter(|s| s.semantic_type.as_deref() != Some("RoofSurface"))
-        .cloned()
-        .collect();
-    let non_roof_range = z_range(&non_roof_surfaces, doc.vertices).unwrap_or(range);
+    let non_roof_range = z_range(
+        selected
+            .surfaces
+            .iter()
+            .filter(|s| s.semantic_type.as_deref() != Some("RoofSurface")),
+        doc.vertices,
+    )
+    .unwrap_or(range);
     let height = derive_height(
         obj.attributes,
         range.min,
@@ -671,7 +664,7 @@ pub fn parse_cityjson(
     if obj.get("type").and_then(Value::as_str) != Some("CityJSON") {
         let got = obj
             .get("type")
-            .map(value_display)
+            .map(json_value_display)
             .unwrap_or_else(|| "undefined".to_string());
         return Err(Failure::malformed(format!(
             "document type is \"{got}\", expected \"CityJSON\""
@@ -733,8 +726,20 @@ pub fn parse_cityjson(
         }
     }
 
+    let mut parent_by_child: BTreeMap<&str, &str> = BTreeMap::new();
+    for (cand_id, cand) in &all {
+        if cand.obj_type == "Building" {
+            for child in &cand.children {
+                parent_by_child
+                    .entry(child.as_str())
+                    .or_insert(cand_id.as_str());
+            }
+        }
+    }
+
     let doc_ctx = DocParseContext {
         all: &all,
+        parent_by_child: &parent_by_child,
         vertices: &vertices,
         crs,
         dataset,

@@ -21,13 +21,13 @@ pub use footprint_overlap::{
 pub use geo::{AnalysisBBox, SolarDay, bbox_around, solar_day_window};
 pub use point_analysis::{
     AnalysisTimingsMs, AnnualAnalysis, AnnualAnalysisRequest, PointAnalysis, PointAnalysisRequest,
-    analyze_annual, analyze_point,
+    analyze_annual, analyze_point, update_point_analysis_instant,
 };
 pub use scene_load::{
     BUILDINGS_LABEL, BUILDINGS_LICENCE, CITYJSON_LABEL, CITYJSON_LICENCE, CITYJSON_URL,
-    LoadedScene, OVERTURE_LABEL, OVERTURE_LICENCE, OVERTURE_URL, SceneLoadOptions, SceneTimingsMs,
-    SourceInfo, SourceKind, SourceStatus, import_provider_json, load_scene,
-    zero_height_quality_counts,
+    LoadedScene, MAX_IMPORT_JSON_BYTES, OVERTURE_LABEL, OVERTURE_LICENCE, OVERTURE_URL,
+    SceneLoadOptions, SceneTimingsMs, SourceInfo, SourceKind, SourceStatus, import_provider_json,
+    load_scene, zero_height_quality_counts,
 };
 pub use spatial_grid::{
     EmulatorGpuExecutor, GpuGridExecutor, SpatialGridAnalysis, SpatialGridAnalysisRequest,
@@ -39,9 +39,11 @@ pub use opensun_provider_osm::{OverpassFetchError, OverpassRawResponse, Overpass
 pub use opensun_shadow_cpu::{
     AnnualExposure, AnnualSamplingMode, CardinalDaySummary, CardinalDays, Exposure,
     ExposureRequest, Interval, MonthlyExposureSummary, Observer, ObstacleClass, Occlusion,
-    PointVisibility, ProjectedShadowsOptions, SkyViewOptions, SkyViewResult, SpatialGridBBox,
-    SpatialGridCell, SpatialGridRequest, SpatialGridResult, SunAngles, TerrainInput, When,
+    PointVisibility, PreparedScene, ProjectedShadowsOptions, SkyViewOptions, SkyViewResult,
+    SpatialGridBBox, SpatialGridCell, SpatialGridRequest, SpatialGridResult, SunAngles,
+    TerrainInput, When, prepare_scene, projected_shadows_from_prepared,
     projected_shadows_with_options, sky_view_factor, spatial_exposure_grid,
+    update_exposure_instant,
 };
 pub use opensun_shadow_gpu::{
     ComputeBackend, GpuGridBuffers, GpuGridRawOutput, GpuParityReport, GpuParityTolerance,

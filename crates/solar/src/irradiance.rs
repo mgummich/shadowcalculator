@@ -4,6 +4,7 @@
 use crate::{ApparentAltitudeOptions, EnuVector, apparent_altitude};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
+use std::sync::OnceLock;
 
 const RAD: f64 = 180.0 / PI;
 
@@ -98,6 +99,7 @@ pub fn extraterrestrial_normal_irradiance(earth_sun_distance_au: f64) -> Result<
 /// Standard atmosphere pressure ratio `p(h) / p(0)` (ICAO / `pvlib.atmosphere.alt2pres` polynomial).
 /// Exactly `1.0` at `elevation_metres == 0.0`.
 pub fn pressure_ratio_from_elevation(elevation_metres: f64) -> Result<f64, String> {
+    static SEA_LEVEL_P0: OnceLock<f64> = OnceLock::new();
     if !elevation_metres.is_finite() {
         return Err(format!(
             "elevation_metres must be finite, got {elevation_metres}"
@@ -106,7 +108,8 @@ pub fn pressure_ratio_from_elevation(elevation_metres: f64) -> Result<f64, Strin
     if elevation_metres == 0.0 {
         return Ok(1.0);
     }
-    let p0 = 100.0 * (44_331.514_f64 / 11_880.516_f64).powf(1.0 / 0.190_263_2);
+    let p0 = *SEA_LEVEL_P0
+        .get_or_init(|| 100.0 * (44_331.514_f64 / 11_880.516_f64).powf(1.0 / 0.190_263_2));
     let term = ((44_331.514 - elevation_metres) / 11_880.516).max(0.0);
     let ph = 100.0 * term.powf(1.0 / 0.190_263_2);
     Ok((ph / p0).max(0.0))
@@ -174,32 +177,13 @@ fn absolute_air_mass(altitude_rad: f64, p_ratio: f64) -> Result<f64, String> {
     Ok(am_rel * p_ratio)
 }
 
-/// Clear-sky Global Horizontal Irradiance (GHI) in W/m², Ineichen & Perez (2002) eq. (7) + Erratum 73(4) p. 312.
-pub fn clear_sky_ghi_ineichen(input: ClearSkyDniInput) -> Result<f64, String> {
+/// Evaluate `(e0n, ghi_wm2, dni_wm2)` in a single Ineichen-Perez (2002 + Erratum) pass so callers
+/// needing both `GHI` and `DNI` (`clear_sky_dhi_ineichen`, `global_tilted_irradiance`) do not
+/// recompute pressure ratio, apparent altitude, Kasten-Young air mass, and `ghci` multiple times.
+fn clear_sky_ineichen_components(input: ClearSkyDniInput) -> Result<(f64, f64, f64), String> {
     let (e0n, p_ratio) = validate_clear_sky_input(&input)?;
     if input.altitude_rad <= 0.0 {
-        return Ok(0.0);
-    }
-    let am_abs = absolute_air_mass(input.altitude_rad, p_ratio)?;
-    let h = input.elevation_metres;
-    let fh1 = (-h / 8000.0).exp();
-    let fh2 = (-h / 1250.0).exp();
-    let cg1 = 5.09e-5 * h + 0.868;
-    let cg2 = 3.92e-5 * h + 0.0387;
-    let ghci = cg1
-        * e0n
-        * input.altitude_rad.sin()
-        * (-cg2 * am_abs * (fh1 + fh2 * (input.linke_turbidity - 1.0))).exp()
-        * (0.01 * am_abs.powf(1.8)).exp();
-    Ok(ghci.max(0.0))
-}
-
-/// Clear-sky Direct Normal Irradiance (DNI) in W/m², Ineichen & Perez (2002) eq. (8)–(9) + Erratum 73(4) p. 312,
-/// using pressure-corrected absolute air mass `AM_a = AM_r * (p(h)/p0)` and the empirical `bnci_2` GHI cap.
-pub fn clear_sky_direct_normal_irradiance(input: ClearSkyDniInput) -> Result<f64, String> {
-    let (e0n, p_ratio) = validate_clear_sky_input(&input)?;
-    if input.altitude_rad <= 0.0 {
-        return Ok(0.0);
+        return Ok((e0n, 0.0, 0.0));
     }
     let am_abs = absolute_air_mass(input.altitude_rad, p_ratio)?;
     let h = input.elevation_metres;
@@ -223,8 +207,41 @@ pub fn clear_sky_direct_normal_irradiance(input: ClearSkyDniInput) -> Result<f64
     // Ineichen & Perez (2002) p. 157 eq. (9) empirical clear-sky GHI cap `B_ncI,2`.
     let multiplier = (1.0 - (0.1 - 0.2 * (-tl).exp()) / (0.1 + 0.882 / fh1)).max(0.0);
     let bnci_2 = ghci * multiplier / sin_alt;
+    let dni = e0n.min(bnci.min(bnci_2)).max(0.0);
 
-    Ok(e0n.min(bnci.min(bnci_2)).max(0.0))
+    Ok((e0n, ghci, dni))
+}
+
+/// Clear-sky Global Horizontal Irradiance (GHI) in W/m², Ineichen & Perez (2002) eq. (7) + Erratum 73(4) p. 312.
+pub fn clear_sky_ghi_ineichen(input: ClearSkyDniInput) -> Result<f64, String> {
+    let (e0n, p_ratio) = validate_clear_sky_input(&input)?;
+    if input.altitude_rad <= 0.0 {
+        return Ok(0.0);
+    }
+    let am_abs = absolute_air_mass(input.altitude_rad, p_ratio)?;
+    let h = input.elevation_metres;
+    let fh1 = (-h / 8000.0).exp();
+    let fh2 = (-h / 1250.0).exp();
+    let cg1 = 5.09e-5 * h + 0.868;
+    let cg2 = 3.92e-5 * h + 0.0387;
+    let ghci = cg1
+        * e0n
+        * input.altitude_rad.sin()
+        * (-cg2 * am_abs * (fh1 + fh2 * (input.linke_turbidity - 1.0))).exp()
+        * (0.01 * am_abs.powf(1.8)).exp();
+    Ok(ghci.max(0.0))
+}
+
+/// Clear-sky `(GHI, DNI)` pair in W/m² evaluated in a single Ineichen-Perez (2002 + Erratum) pass.
+pub fn clear_sky_ghi_and_dni_ineichen(input: ClearSkyDniInput) -> Result<(f64, f64), String> {
+    let (_, ghi, dni) = clear_sky_ineichen_components(input)?;
+    Ok((ghi, dni))
+}
+
+/// Clear-sky Direct Normal Irradiance (DNI) in W/m², Ineichen & Perez (2002) eq. (8)–(9) + Erratum 73(4) p. 312,
+/// using pressure-corrected absolute air mass `AM_a = AM_r * (p(h)/p0)` and the empirical `bnci_2` GHI cap.
+pub fn clear_sky_direct_normal_irradiance(input: ClearSkyDniInput) -> Result<f64, String> {
+    Ok(clear_sky_ineichen_components(input)?.2)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -278,11 +295,10 @@ pub fn plane_of_array_direct_irradiance(
 
 /// Clear-sky Diffuse Horizontal Irradiance (DHI) in W/m² satisfying `GHI = DNI * sin(alt) + DHI`.
 pub fn clear_sky_dhi_ineichen(input: ClearSkyDniInput) -> Result<f64, String> {
-    let ghi = clear_sky_ghi_ineichen(input)?;
+    let (_, ghi, dni) = clear_sky_ineichen_components(input)?;
     if input.altitude_rad <= 0.0 {
         return Ok(0.0);
     }
-    let dni = clear_sky_direct_normal_irradiance(input)?;
     Ok((ghi - dni * input.altitude_rad.sin()).max(0.0))
 }
 
@@ -344,7 +360,7 @@ pub fn global_tilted_irradiance(
         elevation_metres: input.elevation_metres,
         linke_turbidity: input.linke_turbidity,
     };
-    let (e0n, _) = validate_clear_sky_input(&cs_input)?;
+    let (e0n, ghi_wm2, dni_wm2) = clear_sky_ineichen_components(cs_input)?;
     if input.altitude_rad <= 0.0 {
         return Ok(GlobalTiltedIrradiance {
             dni_wm2: 0.0,
@@ -360,8 +376,6 @@ pub fn global_tilted_irradiance(
         });
     }
 
-    let ghi_wm2 = clear_sky_ghi_ineichen(cs_input)?;
-    let dni_wm2 = clear_sky_direct_normal_irradiance(cs_input)?;
     let sin_alt = input.altitude_rad.sin();
     let dhi_wm2 = (ghi_wm2 - dni_wm2 * sin_alt).max(0.0);
 

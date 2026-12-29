@@ -28,13 +28,14 @@ use crate::params::{
 use crate::verify_scenes::verify_scene;
 use opensun_analysis::{
     AnnualAnalysis, AnnualAnalysisRequest, AnnualSamplingMode, ComputeBackend, LoadedScene,
-    PointAnalysis, PointAnalysisRequest, ProjectedShadowsOptions, SceneLoadOptions, SourceKind,
-    SpatialGridAnalysis, SpatialGridAnalysisRequest, analyze_annual, analyze_point,
-    analyze_spatial_grid, bbox_around, import_provider_json, load_scene,
-    projected_shadows_with_options, solar_day_window,
+    PointAnalysis, PointAnalysisRequest, PreparedScene, ProjectedShadowsOptions, SceneLoadOptions,
+    SourceKind, SpatialGridAnalysis, SpatialGridAnalysisRequest, analyze_annual, analyze_point,
+    analyze_spatial_grid, bbox_around, import_provider_json, load_scene, prepare_scene,
+    projected_shadows_from_prepared, projected_shadows_with_options, solar_day_window,
+    update_point_analysis_instant,
 };
 use opensun_data_model::{Failure, HeightMethod, HeightQuality, SceneOrigin};
-use opensun_shadow_cpu::When;
+use opensun_shadow_cpu::{When, utc_day_of_year};
 use opensun_solar::{SurfaceOrientation, utc_year_month};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -66,6 +67,17 @@ struct AnnualCacheKey {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+struct PointDayCacheKey {
+    scene_version: u64,
+    day_start_bits: u64,
+    day_end_bits: u64,
+    utc_doy: u16,
+    lon_bits: u64,
+    lat_bits: u64,
+    surface: Option<SurfaceOrientation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct SpatialGridCacheKey {
     scene_version: u64,
     day_start_bits: u64,
@@ -91,6 +103,7 @@ struct AppModel {
     surface_azimuth_deg: f64,
 
     loaded_scene: Option<LoadedScene>,
+    prepared_scene: Option<PreparedScene>,
     scene_version: u64,
     pushed_scene_version: Option<u64>,
     scene_loading: bool,
@@ -104,6 +117,7 @@ struct AppModel {
     shadow_failure: Option<String>,
     shadow_limitations: Vec<Failure>,
 
+    point_day_cache_key: Option<PointDayCacheKey>,
     analysis: Option<PointAnalysis>,
     analysis_error: Option<String>,
 
@@ -232,16 +246,27 @@ impl AppModel {
             return;
         };
 
-        match projected_shadows_with_options(
-            &loaded.scene,
-            When::Timestamp(self.timestamp_ms),
-            ProjectedShadowsOptions {
-                plane_height: None,
-                terrain: loaded.terrain.as_ref(),
-                at: None,
-                drape_on_terrain: loaded.terrain.is_some(),
-            },
-        ) {
+        let opts = ProjectedShadowsOptions {
+            plane_height: None,
+            terrain: loaded.terrain.as_ref(),
+            at: None,
+            drape_on_terrain: loaded.terrain.is_some(),
+        };
+        let shadow_res = match &self.prepared_scene {
+            Some(prepared) => projected_shadows_from_prepared(
+                loaded.scene.origin,
+                prepared,
+                When::Timestamp(self.timestamp_ms),
+                opts,
+            ),
+            None => projected_shadows_with_options(
+                &loaded.scene,
+                When::Timestamp(self.timestamp_ms),
+                opts,
+            ),
+        };
+
+        match shadow_res {
             Ok(scene_shadows) => {
                 self.shadow_failure = None;
                 self.shadow_limitations = scene_shadows.limitations.clone();
@@ -267,6 +292,7 @@ impl AppModel {
     fn recompute_analysis(&mut self) {
         self.invalidate_spatial_grid_if_stale();
         let (Some(loaded), Some(obs)) = (&self.loaded_scene, self.observation_point) else {
+            self.point_day_cache_key = None;
             self.analysis = None;
             self.analysis_error = None;
             self.annual_cache_key = None;
@@ -277,24 +303,56 @@ impl AppModel {
 
         let surface = self.current_surface();
         let clock = PerformanceClock;
-        match analyze_point(
-            &PointAnalysisRequest {
-                loaded,
-                lon: obs.lon,
-                lat: obs.lat,
-                observer_height_metres: None,
-                timestamp: self.timestamp_ms,
-                interval_minutes: None,
-                surface,
-                linke_turbidity: None,
-            },
-            &clock,
+        let day = solar_day_window(obs.lon, self.timestamp_ms);
+        let day_key = PointDayCacheKey {
+            scene_version: self.scene_version,
+            day_start_bits: day.start.to_bits(),
+            day_end_bits: day.end.to_bits(),
+            utc_doy: utc_day_of_year(self.timestamp_ms),
+            lon_bits: obs.lon.to_bits(),
+            lat_bits: obs.lat.to_bits(),
+            surface,
+        };
+
+        let point_res = match (
+            &self.point_day_cache_key,
+            &self.analysis,
+            &self.prepared_scene,
         ) {
+            (Some(prev_key), Some(prev_analysis), Some(prepared)) if *prev_key == day_key => {
+                update_point_analysis_instant(
+                    prev_analysis,
+                    loaded,
+                    prepared,
+                    obs.lon,
+                    obs.lat,
+                    self.timestamp_ms,
+                    &clock,
+                )
+            }
+            _ => analyze_point(
+                &PointAnalysisRequest {
+                    loaded,
+                    lon: obs.lon,
+                    lat: obs.lat,
+                    observer_height_metres: None,
+                    timestamp: self.timestamp_ms,
+                    interval_minutes: None,
+                    surface,
+                    linke_turbidity: None,
+                },
+                &clock,
+            ),
+        };
+
+        match point_res {
             Ok(res) => {
+                self.point_day_cache_key = Some(day_key);
                 self.analysis = Some(res);
                 self.analysis_error = None;
             }
             Err(f) => {
+                self.point_day_cache_key = None;
                 self.analysis = None;
                 self.analysis_error = Some(f.display_text());
             }
@@ -386,6 +444,8 @@ impl AppModel {
             self.selected_building_id = None;
         }
         self.scene_version = self.scene_version.wrapping_add(1);
+        self.prepared_scene = prepare_scene(&next.scene, next.terrain.as_ref()).ok();
+        self.point_day_cache_key = None;
         self.loaded_scene = Some(next);
         self.clear_spatial_grid();
         self.recompute_shadows();
@@ -2785,6 +2845,7 @@ pub fn boot() -> Result<(), JsValue> {
         surface_tilt_deg: 0.0,
         surface_azimuth_deg: 180.0,
         loaded_scene: None,
+        prepared_scene: None,
         scene_version: 0,
         pushed_scene_version: None,
         scene_loading: false,
@@ -2796,6 +2857,7 @@ pub fn boot() -> Result<(), JsValue> {
         shadow_skipped: None,
         shadow_failure: None,
         shadow_limitations: Vec::new(),
+        point_day_cache_key: None,
         analysis: None,
         analysis_error: None,
         annual_open: false,

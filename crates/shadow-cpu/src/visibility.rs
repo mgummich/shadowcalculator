@@ -1,12 +1,13 @@
 //! Authoritative CPU point sun visibility, oriented-surface self-shading, and clear-sky POA beam irradiance.
 
+use crate::bvh::RayAccel;
 use crate::scene::{
     Observer, PreparedScene, TerrainInput, ground_elevation, prepare_scene,
     resolve_obstacle_transmission, validate_lon_lat, validate_observer,
 };
 use crate::svf::{SkyViewOptions, sky_view_with_prepared};
 use opensun_data_model::{Failure, OpenSunResult, Scene};
-use opensun_geometry::{LonLatDeg, RayHit, Vec3, lon_lat_to_enu, ray_vs_prism, ray_vs_roof_mesh};
+use opensun_geometry::{LonLatDeg, Vec3, lon_lat_to_enu};
 use opensun_solar::{
     DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, GlobalTiltedIrradianceInput, SELF_SHADE_COS_EPS,
     SunPositionInput, global_tilted_irradiance, surface_cos_incidence, try_get_sun_position,
@@ -291,46 +292,40 @@ pub(crate) fn visibility_sample_only(
     }
 
     let dir = sun_direction_enu(sun);
-    for b in &prepared.buildings {
-        let hit_prism = b
-            .prisms
-            .iter()
-            .any(|prism| matches!(ray_vs_prism(origin, dir, prism), RayHit::Hit { .. }));
-        let hit_roof = b.roof_mesh.as_ref().is_some_and(|(mesh, eaves_u)| {
-            matches!(
-                ray_vs_roof_mesh(origin, dir, mesh, *eaves_u),
-                RayHit::Hit { .. }
-            )
-        });
-        if hit_prism || hit_roof {
-            return finish(
-                Occlusion::Building {
-                    obstacle_id: b.id.clone(),
-                },
-                0.0,
-                sample_limitations,
-            );
-        }
+    let accel = prepared.accel();
+    let ray = RayAccel::new(origin, dir);
+    if let Some(b_idx) = accel.buildings.first_index_hit(&prepared.buildings, &ray) {
+        return finish(
+            Occlusion::Building {
+                obstacle_id: prepared.buildings[b_idx].id.clone(),
+            },
+            0.0,
+            sample_limitations,
+        );
     }
+
+    if prepared.vegetation.is_empty() {
+        return finish(Occlusion::Clear, 1.0, sample_limitations);
+    }
+
+    let mut hit_veg_indices = Vec::new();
+    accel
+        .vegetation
+        .collect_hits(&prepared.vegetation, &ray, &mut hit_veg_indices);
 
     let mut hit_ids = Vec::new();
     let mut attenuation = 1.0;
-    for v in &prepared.vegetation {
-        let hit = v
-            .prisms
-            .iter()
-            .any(|prism| matches!(ray_vs_prism(origin, dir, prism), RayHit::Hit { .. }));
-        if hit {
-            let (eff, phenology_lim) = resolve_obstacle_transmission(v, resolved.timestamp_ms);
-            if eff >= 1.0 {
-                continue;
-            }
-            if let Some(lim) = phenology_lim {
-                sample_limitations.push(lim);
-            }
-            hit_ids.push(v.id.clone());
-            attenuation *= eff;
+    for v_idx in hit_veg_indices {
+        let v = &prepared.vegetation[v_idx];
+        let (eff, phenology_lim) = resolve_obstacle_transmission(v, resolved.timestamp_ms);
+        if eff >= 1.0 {
+            continue;
         }
+        if let Some(lim) = phenology_lim {
+            sample_limitations.push(lim);
+        }
+        hit_ids.push(v.id.clone());
+        attenuation *= eff;
     }
 
     if !hit_ids.is_empty() {

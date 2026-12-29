@@ -16,9 +16,10 @@ pub use irradiance::{
     GlobalTiltedIrradiance, GlobalTiltedIrradianceInput, HORIZONTAL_SURFACE,
     PlaneOfArrayIrradiance, PlaneOfArrayIrradianceInput, PvSpec, SELF_SHADE_COS_EPS,
     SOLAR_CONSTANT_WM2, SurfaceOrientation, air_mass_kasten_young, clear_sky_dhi_ineichen,
-    clear_sky_direct_normal_irradiance, clear_sky_ghi_ineichen, extraterrestrial_normal_irradiance,
-    global_tilted_irradiance, plane_of_array_direct_irradiance, pressure_ratio_from_elevation,
-    pv_yield_kwh_from_irradiation_wh, surface_cos_incidence, surface_normal_enu,
+    clear_sky_direct_normal_irradiance, clear_sky_ghi_and_dni_ineichen, clear_sky_ghi_ineichen,
+    extraterrestrial_normal_irradiance, global_tilted_irradiance, plane_of_array_direct_irradiance,
+    pressure_ratio_from_elevation, pv_yield_kwh_from_irradiation_wh, surface_cos_incidence,
+    surface_normal_enu,
 };
 
 use serde::{Deserialize, Serialize};

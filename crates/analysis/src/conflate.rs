@@ -90,27 +90,29 @@ fn trust_rank(provider: &str, trust: &[String]) -> usize {
 }
 
 fn best_by<'a, T, FPick, FRank>(
-    members: &'a [BuildingCandidate],
+    member_indices: &[usize],
+    candidates: &'a [BuildingCandidate],
     pick: FPick,
     rank: FRank,
     trust: &[String],
-) -> Option<(&'a BuildingCandidate, T)>
+) -> Option<(usize, &'a BuildingCandidate, T)>
 where
     FPick: Fn(&'a BuildingCandidate) -> Option<T>,
     FRank: Fn(&T) -> i32,
 {
-    let mut best: Option<(&'a BuildingCandidate, T)> = None;
-    for c in members {
+    let mut best: Option<(usize, &'a BuildingCandidate, T)> = None;
+    for &idx in member_indices {
+        let c = &candidates[idx];
         let Some(val) = pick(c) else {
             continue;
         };
-        let Some((best_c, best_val)) = &best else {
-            best = Some((c, val));
+        let Some((_, best_c, best_val)) = &best else {
+            best = Some((idx, c, val));
             continue;
         };
         let d = rank(&val) - rank(best_val);
         if d > 0 {
-            best = Some((c, val));
+            best = Some((idx, c, val));
             continue;
         }
         if d < 0 {
@@ -119,7 +121,7 @@ where
         let tc = trust_rank(&c.source.provider, trust);
         let tb = trust_rank(&best_c.source.provider, trust);
         if tc < tb || (tc == tb && c.candidate_id < best_c.candidate_id) {
-            best = Some((c, val));
+            best = Some((idx, c, val));
         }
     }
     best
@@ -179,16 +181,24 @@ fn tied_by_cross_ref(members: &[BuildingCandidate]) -> bool {
     })
 }
 
-fn merge_sources(members: &[BuildingCandidate]) -> Vec<DataSourceRef> {
+fn merge_sources_indexed(
+    member_indices: &[usize],
+    candidates: &[BuildingCandidate],
+) -> Vec<DataSourceRef> {
     let mut seen = BTreeMap::new();
-    for c in members {
+    for &idx in member_indices {
+        let c = &candidates[idx];
         seen.entry(c.source.key())
             .or_insert_with(|| c.source.clone());
     }
     seen.into_values().collect()
 }
 
-fn fallback_height(members: &[BuildingCandidate], metres: f64) -> HeightResult {
+fn fallback_height(
+    member_indices: &[usize],
+    candidates: &[BuildingCandidate],
+    metres: f64,
+) -> HeightResult {
     HeightResult {
         value: metres,
         method: HeightMethod::FallbackConstant,
@@ -198,7 +208,7 @@ fn fallback_height(members: &[BuildingCandidate], metres: f64) -> HeightResult {
                 DataQualityIssue::MissingHeight,
                 DataQualityIssue::DefaultHeight,
             ],
-            sources: merge_sources(members),
+            sources: merge_sources_indexed(member_indices, candidates),
             assumptions: vec![format!(
                 "no provider stated a height; blanket {metres} m default applied during selection"
             )],
@@ -218,35 +228,31 @@ fn with_issue(mut q: DataQualityResult, issue: DataQualityIssue) -> DataQualityR
 }
 
 fn select_one(
-    members: &[BuildingCandidate],
-    footprints: &BTreeMap<String, MetricFootprint>,
+    member_indices: &[usize],
+    candidates: &[BuildingCandidate],
+    footprints: &[MetricFootprint],
     options: &ConflateOptions,
     trust: &[String],
 ) -> (BuildingObstacle, Vec<SourceConflict>) {
-    let mut ordered = members.to_vec();
-    ordered.sort_by(|a, b| a.candidate_id.cmp(&b.candidate_id));
     let mut conflicts = Vec::new();
 
-    let (winner, _) = best_by(
-        &ordered,
+    let (winner_idx, winner, _) = best_by(
+        member_indices,
+        candidates,
         |c| Some(c.footprint_quality.clone()),
         |q| q.level.rank() as i32,
         trust,
     )
     .expect("group has >= 1 candidate");
 
-    let footprint_alts: Vec<&BuildingCandidate> = ordered
+    let footprint_alts: Vec<&BuildingCandidate> = member_indices
         .iter()
-        .filter(|c| c.candidate_id != winner.candidate_id)
-        .filter(|c| {
-            match (
-                footprints.get(&winner.candidate_id),
-                footprints.get(&c.candidate_id),
-            ) {
-                (Some(a), Some(b)) => footprint_iou(a, b) < FOOTPRINT_AGREEMENT_IOU,
-                _ => false,
-            }
+        .copied()
+        .filter(|&idx| idx != winner_idx)
+        .filter(|&idx| {
+            footprint_iou(&footprints[winner_idx], &footprints[idx]) < FOOTPRINT_AGREEMENT_IOU
         })
+        .map(|idx| &candidates[idx])
         .collect();
 
     if !footprint_alts.is_empty() {
@@ -268,9 +274,14 @@ fn select_one(
         });
     }
 
-    let stated: Vec<&BuildingCandidate> = ordered.iter().filter(|c| c.height.is_some()).collect();
+    let stated: Vec<&BuildingCandidate> = member_indices
+        .iter()
+        .map(|&idx| &candidates[idx])
+        .filter(|c| c.height.is_some())
+        .collect();
     let height_pick = best_by(
-        &ordered,
+        member_indices,
+        candidates,
         |c| c.height.clone(),
         |h| h.method.rank() as i32,
         trust,
@@ -279,8 +290,11 @@ fn select_one(
         .default_building_height_metres
         .unwrap_or(DEFAULT_BUILDING_HEIGHT_M);
     let (height_owner, mut height) = match height_pick {
-        Some((owner, h)) => (owner, h),
-        None => (winner, fallback_height(&ordered, default_m)),
+        Some((_, owner, h)) => (owner, h),
+        None => (
+            winner,
+            fallback_height(member_indices, candidates, default_m),
+        ),
     };
 
     let height_alts: Vec<&&BuildingCandidate> = stated
@@ -332,7 +346,8 @@ fn select_one(
     }
 
     let roof_pick = best_by(
-        &ordered,
+        member_indices,
+        candidates,
         |c| c.roof.clone(),
         |r: &RoofResult| {
             (r.quality.level.rank() as i32) * 4
@@ -341,7 +356,7 @@ fn select_one(
         },
         trust,
     );
-    let roof = roof_pick.map(|(roof_owner, mut r)| {
+    let roof = roof_pick.map(|(_, roof_owner, mut r)| {
         // Keep surveyed 3D roof faces only when footprint, eaves height, and roof come from the same candidate.
         if roof_owner.candidate_id != winner.candidate_id
             || height_owner.candidate_id != winner.candidate_id
@@ -380,7 +395,7 @@ fn select_one(
         } else {
             Some(conflicts.clone())
         },
-        merged_from: Some(merge_sources(&ordered)),
+        merged_from: Some(merge_sources_indexed(member_indices, candidates)),
     };
     (building, conflicts)
 }
@@ -400,13 +415,10 @@ pub fn conflate_buildings(
     let mut candidates = input.to_vec();
     candidates.sort_by(|a, b| a.candidate_id.cmp(&b.candidate_id));
 
-    let mut footprints = BTreeMap::new();
-    for c in &candidates {
-        footprints.insert(
-            c.candidate_id.clone(),
-            to_metric_footprint(origin, &c.footprint),
-        );
-    }
+    let footprints: Vec<MetricFootprint> = candidates
+        .iter()
+        .map(|c| to_metric_footprint(origin, &c.footprint))
+        .collect();
 
     let mut index_by_source = BTreeMap::new();
     for (i, c) in candidates.iter().enumerate() {
@@ -434,50 +446,77 @@ pub fn conflate_buildings(
         }
     }
 
-    for i in 0..candidates.len() {
-        for j in (i + 1)..candidates.len() {
-            let a = &candidates[i];
-            let b = &candidates[j];
-            if !may_merge_geometrically(a, b) {
+    // 1D sweep-line over Easting bounding boxes (`min.e ..= max.e`) avoids O(N^2) pairwise checks
+    // across disjoint city blocks while sorting surviving pairs in ascending `(i, j)` order so
+    // union-find component roots and match counts remain bit-identical to exhaustive scan.
+    let mut sweep_order: Vec<usize> = (0..candidates.len()).collect();
+    sweep_order.sort_by(|&a, &b| {
+        footprints[a]
+            .min
+            .e
+            .total_cmp(&footprints[b].min.e)
+            .then_with(|| a.cmp(&b))
+    });
+
+    let mut candidate_pairs: Vec<(usize, usize)> = Vec::new();
+    for (pos_a, &ia) in sweep_order.iter().enumerate() {
+        let fa = &footprints[ia];
+        if !fa.max.e.is_finite() {
+            continue;
+        }
+        for &ib in &sweep_order[(pos_a + 1)..] {
+            let fb = &footprints[ib];
+            if fb.min.e > fa.max.e {
+                break;
+            }
+            if !may_merge_geometrically(&candidates[ia], &candidates[ib]) {
                 continue;
             }
-            if sets.find(i) == sets.find(j) {
-                continue;
-            }
-            let fa = &footprints[&a.candidate_id];
-            let fb = &footprints[&b.candidate_id];
             if bounds_disjoint(fa, fb) {
                 continue;
             }
             if centroid_distance_metres(fa, fb) > MAX_MERGE_CENTROID_M {
                 continue;
             }
-            if footprint_iou(fa, fb) < MIN_MERGE_IOU {
-                continue;
-            }
-            if sets.union(i, j) {
-                geometry_matches += 1;
-            }
+            candidate_pairs.push(if ia < ib { (ia, ib) } else { (ib, ia) });
+        }
+    }
+    candidate_pairs.sort_unstable();
+
+    for (i, j) in candidate_pairs {
+        if sets.find(i) == sets.find(j) {
+            continue;
+        }
+        if footprint_iou(&footprints[i], &footprints[j]) < MIN_MERGE_IOU {
+            continue;
+        }
+        if sets.union(i, j) {
+            geometry_matches += 1;
         }
     }
 
-    let mut by_root: BTreeMap<usize, Vec<BuildingCandidate>> = BTreeMap::new();
-    for (i, c) in candidates.iter().enumerate() {
+    let mut by_root: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..candidates.len() {
         let root = sets.find(i);
-        by_root.entry(root).or_default().push(c.clone());
+        by_root.entry(root).or_default().push(i);
     }
 
-    let mut buildings = Vec::new();
-    let mut groups = Vec::new();
+    let mut buildings = Vec::with_capacity(by_root.len());
+    let mut groups = Vec::with_capacity(by_root.len());
     let mut height_by_method = zero_height_by_method();
     let mut conflict_count = 0usize;
     let mut dedup_matches = 0usize;
 
-    for (_, members) in by_root {
-        if members.len() > 1 {
-            dedup_matches += members.len() - 1;
+    for (_, member_indices) in by_root {
+        if member_indices.len() > 1 {
+            dedup_matches += member_indices.len() - 1;
         }
-        let (building, conflicts) = select_one(&members, &footprints, options, &trust);
+        let (building, conflicts) =
+            select_one(&member_indices, &candidates, &footprints, options, &trust);
+        let members: Vec<BuildingCandidate> = member_indices
+            .iter()
+            .map(|&idx| candidates[idx].clone())
+            .collect();
         let matched_by = if members.len() == 1 {
             MatchedBy::Single
         } else if tied_by_cross_ref(&members) {

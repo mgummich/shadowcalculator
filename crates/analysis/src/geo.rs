@@ -33,15 +33,37 @@ pub fn solar_day_window(lon: f64, timestamp_ms: f64) -> SolarDay {
     }
 }
 
-/// WGS84 bounding box of `radius_metres` around `(lon, lat)`, clamping latitude to `[-90, 90]`.
+/// WGS84 bounding box of `radius_metres` around `(lon, lat)`, clamping latitude to `[-90, 90]`
+/// and longitude to `[-180, 180]` while guarding `cos(lat)` near the geographic poles.
 pub fn bbox_around(lon: f64, lat: f64, radius_metres: f64) -> AnalysisBBox {
     let lat_span_deg = (radius_metres / EARTH_RADIUS_M) * (180.0 / PI);
-    let lon_span_deg = lat_span_deg / (lat * PI / 180.0).cos();
+    let cos_lat = (lat * PI / 180.0).cos().abs().max(1e-4);
+    let lon_span_deg = (lat_span_deg / cos_lat).min(180.0);
+    let mut west = (lon - lon_span_deg).clamp(-180.0, 180.0);
+    let mut east = (lon + lon_span_deg).clamp(-180.0, 180.0);
+    if radius_metres > 0.0 && west >= east {
+        if east >= 180.0 {
+            west = (180.0 - 2.0 * lon_span_deg).max(-180.0);
+        } else {
+            east = (-180.0 + 2.0 * lon_span_deg).min(180.0);
+        }
+    }
     AnalysisBBox {
         south: (lat - lat_span_deg).max(-90.0),
-        west: lon - lon_span_deg,
+        west,
         north: (lat + lat_span_deg).min(90.0),
-        east: lon + lon_span_deg,
+        east,
+    }
+}
+
+/// Midpoint sample window `[sample_start, sample_end]` for a 24 h [`SolarDay`] discretized at `step_ms`.
+pub(crate) fn solar_day_sample_bounds(day: SolarDay, step_ms: f64) -> (f64, f64) {
+    if step_ms <= day.end - day.start {
+        let half_ms = 0.5 * step_ms;
+        let eps_ms = (half_ms * 1e-6).min(1.0);
+        (day.start + half_ms, (day.end - half_ms) + eps_ms)
+    } else {
+        (day.start, day.end)
     }
 }
 
@@ -58,8 +80,16 @@ mod tests {
     }
 
     #[test]
-    fn bbox_around_clamps_poles() {
-        let b = bbox_around(11.5756, 89.999, 500.0);
-        assert!(b.north <= 90.0 && b.south >= -90.0 && b.south < b.north);
+    fn bbox_around_clamps_poles_and_antimeridian() {
+        for (lon, lat) in [
+            (11.5756, 89.999),
+            (0.0, 90.0),
+            (179.999, 48.0),
+            (-179.999, -48.0),
+        ] {
+            let b = bbox_around(lon, lat, 500.0);
+            assert!(b.north <= 90.0 && b.south >= -90.0 && b.south < b.north);
+            assert!(b.west >= -180.0 && b.east <= 180.0 && b.west < b.east);
+        }
     }
 }

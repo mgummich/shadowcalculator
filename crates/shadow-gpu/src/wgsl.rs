@@ -355,6 +355,10 @@ fn ray_vs_prism_hit(
     base_u: f32,
     roof_u: f32
 ) -> bool {
+    if ((dir.z >= 0.0 && origin.z > roof_u + EPS_LEN)
+        || (dir.z <= 0.0 && origin.z < base_u - EPS_LEN)) {
+        return false;
+    }
     let o2 = origin.xy;
     let d2 = dir.xy;
 
@@ -411,6 +415,12 @@ fn ray_vs_triangle_hit(origin: vec3<f32>, dir: vec3<f32>, tri_idx: u32) -> bool 
     let a = roof_tris.data[base].xyz;
     let b = roof_tris.data[base + 1u].xyz;
     let c = roof_tris.data[base + 2u].xyz;
+    let max_z = max(a.z, max(b.z, c.z));
+    let min_z = min(a.z, min(b.z, c.z));
+    if ((dir.z >= 0.0 && origin.z > max_z + EPS_LEN)
+        || (dir.z <= 0.0 && origin.z < min_z - EPS_LEN)) {
+        return false;
+    }
     let e1 = b - a;
     let e2 = c - a;
     let pvec = cross(dir, e2);
