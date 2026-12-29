@@ -12,13 +12,13 @@ Smallest correct change wins. Every abstraction must remove more complexity than
 
 | Change Scope | Required Verification Before Merge |
 | --- | --- |
-| Pure Rust / domain logic | Targeted `cargo test -p <crate>` + `make lint` |
-| Scientific / numerical | Targeted tests + `cargo test -p opensun-validation` (`REF-01..16`, `pvlib`) + `make lint` |
+| Pure Rust / domain logic | Targeted `cargo test -p <crate>` + `just lint` |
+| Scientific / numerical | Targeted tests + `cargo test -p opensun-validation` (`REF-01..16`, `pvlib`) + `just lint` |
 | Provider / parser | Malformed & partial input unit tests + `opensun-validation` candidate invariants |
-| Shared crate API | Call-site impact check + `make check` + `make docs-check` |
-| WebAssembly UI (`opensun-web`) | `opensun-web` unit tests + `make build` + targeted/full Playwright E2E + inspected screenshot |
-| Dependency / license | `cargo xtask check-licenses --write` + `npm audit` + `make check` |
-| Milestone | `make check` + `make docs-check` + `npm run test:e2e` (`34/34`) + independent Critic review |
+| Shared crate API | Call-site impact check + `just check` + `just docs-check` |
+| WebAssembly UI (`opensun-web`) | `opensun-web` unit tests + `just build` + targeted/full Playwright E2E + inspected screenshot |
+| Dependency / license | `cargo xtask check-licenses --write` + `npm audit` + `just check` |
+| Milestone | `just check` + `just docs-check` + `npm run test:e2e` (`34/34`) + independent Critic review |
 
 ### Evidence Rules
 - Never claim `VERIFIED` without exact command and result evidence (`IMPLEMENTED != VERIFIED`).

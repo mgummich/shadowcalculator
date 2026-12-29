@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 68" width="340" height="68" role="img" aria-label="OpenSun">
+  <defs>
+    <linearGradient id="sunGradD" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </linearGradient>
+  </defs>
+  <!-- Solar disc and directional beam lines -->
+  <circle cx="22" cy="18" r="9.5" fill="url(#sunGradD)"/>
+  <line x1="34" y1="24" x2="48" y2="33" stroke="#fbbf24" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="2.5 2.5"/>
+  <!-- Cast ground shadow polygon -->
+  <polygon points="34,54 58,54 72,61 48,61" fill="#334155"/>
+  <!-- Isometric 3D LoD2 gabled building -->
+  <polygon points="34,37 46,31 46,54 34,54" fill="#cbd5e1"/>
+  <polygon points="46,31 58,37 58,54 46,54" fill="#94a3b8"/>
+  <polygon points="34,37 40,26 52,20 46,31" fill="#f8fafc"/>
+  <polygon points="40,26 52,20 58,37 46,31" fill="#e2e8f0"/>
+  <!-- Wordmark -->
+  <text x="84" y="40" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="30" font-weight="750" letter-spacing="-0.6" fill="#f8fafc">Open<tspan fill="#fbbf24">Sun</tspan></text>
+  <text x="85" y="56" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="9.5" font-weight="600" letter-spacing="1.2" fill="#94a3b8">DETERMINISTIC 3D SOLAR ENGINE</text>
+</svg>

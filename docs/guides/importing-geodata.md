@@ -12,7 +12,7 @@ OpenSun can conflate local municipal 3D city models and Overture/OSM extracts di
 
 ## 2. Importing in the Browser UI
 
-1. Launch OpenSun (`make dev` or <https://mgummich.github.io/shadowcalculator/>).
+1. Launch OpenSun (`just dev` or <https://mgummich.github.io/shadowcalculator/>).
 2. Click **Choose File** under **Import CityJSON / Overture JSON** and select your `.city.json` or `.geojson` extract.
 3. Sequential imports from different providers (for example, loading live OSM + DEM via **Load data here**, then importing a municipal LoD2 CityJSON file) automatically deduplicate and merge per-field provenance via `conflate_buildings` without overwriting higher-confidence geometry.
 4. Click any building button in the HUD to inspect its height method (`authoritative-lod`, `explicit-tag`, `levels`, etc.), 3D LoD2 roof mesh status, CRS reprojection assumptions, and cross-provider conflicts.

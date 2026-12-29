@@ -22,25 +22,33 @@ jobs:
           targets: wasm32-unknown-unknown
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
-      - name: Install wasm-bindgen-cli 0.2.131
+      - name: Install just and wasm-bindgen-cli 0.2.131
         run: |
           mkdir -p "$HOME/.cargo/bin"
+          if curl -fsSL https://github.com/casey/just/releases/download/1.40.0/just-1.40.0-x86_64-unknown-linux-musl.tar.gz -o /tmp/just.tar.gz; then
+            tar -xzf /tmp/just.tar.gz -C /tmp just
+            install -m 755 /tmp/just "$HOME/.cargo/bin/just"
+          else
+            cargo install --locked just
+          fi
           if curl -fsSL https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.131/wasm-bindgen-0.2.131-x86_64-unknown-linux-musl.tar.gz -o /tmp/wb.tar.gz; then
             tar -xzf /tmp/wb.tar.gz -C /tmp
             install -m 755 /tmp/wasm-bindgen-0.2.131-x86_64-unknown-linux-musl/wasm-bindgen "$HOME/.cargo/bin/wasm-bindgen"
           else
             cargo install --locked wasm-bindgen-cli --version 0.2.131
           fi
+          just --version
           wasm-bindgen --version
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: make check
-      - run: make docs-check
+      - run: just check
+      - run: just docs-check
       - run: cargo run --example solar_shadow_gti
-      - run: make build
+      - run: cargo bench -p opensun-analysis --bench urban_workloads -- --smoke
+      - run: just build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4

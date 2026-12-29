@@ -10,7 +10,7 @@
 
 ## Tutorials
 
-- [Getting Started](tutorials/getting-started.md): Prerequisites, `make setup`, `make check`, `make dev`, and bundled `?scene=` verification URLs.
+- [Getting Started](tutorials/getting-started.md): Prerequisites, `just setup`, `just check`, `just dev`, and bundled `?scene=` verification URLs.
 - [Runnable Rust Example](../examples/solar_shadow_gti.rs): End-to-end Rust library usage (`cargo run --example solar_shadow_gti`).
 
 ## How-To Guides

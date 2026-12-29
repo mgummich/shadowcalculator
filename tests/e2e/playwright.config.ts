@@ -20,7 +20,7 @@ export default defineConfig({
     launchOptions: { args: ["--lang=en-GB"] },
   },
   webServer: {
-    command: `make dev PORT=${PORT}`,
+    command: `cargo xtask build-web && cargo xtask serve --port ${PORT}`,
     cwd: REPO_ROOT,
     url: `http://127.0.0.1:${PORT}`,
     reuseExistingServer: process.env["OPENSUN_E2E_REUSE_SERVER"] === "1",

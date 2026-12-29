@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="OpenSun Social Preview">
+  <rect width="1280" height="640" fill="#0f172a"/>
+  <rect x="36" y="36" width="1208" height="568" rx="24" fill="#1e293b" stroke="#334155" stroke-width="2"/>
+
+  <!-- Isometric Sun + 3D LoD2 Building Badge -->
+  <circle cx="136" cy="148" r="28" fill="#fbbf24"/>
+  <polygon points="168,256 226,256 264,274 206,274" fill="#020617" fill-opacity="0.6"/>
+  <polygon points="168,208 197,192 197,256 168,256" fill="#cbd5e1"/>
+  <polygon points="197,192 226,208 226,256 197,256" fill="#94a3b8"/>
+  <polygon points="168,208 182,176 212,160 197,192" fill="#f8fafc"/>
+  <polygon points="182,176 212,160 226,208 197,192" fill="#e2e8f0"/>
+
+  <!-- Headline -->
+  <text x="296" y="210" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="88" font-weight="800" letter-spacing="-2" fill="#f8fafc">Open<tspan fill="#fbbf24">Sun</tspan></text>
+  <text x="298" y="262" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="22" font-weight="600" letter-spacing="1.5" fill="#94a3b8">PURE-RUST + WEBASSEMBLY 3D SOLAR, SHADOW &amp; IRRADIANCE ENGINE</text>
+
+  <!-- Subtitle -->
+  <text x="112" y="352" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="30" fill="#e2e8f0">NREL SPA · Surveyed LoD2 3D Roofs · DEM Horizon &amp; Draped Shadows · Hay-Davies GTI</text>
+  <text x="112" y="396" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="30" fill="#cbd5e1">Hemispherical SVF · PVWatts v5 Yield · Parity-Gated W3C WebGPU Spatial Heatmaps</text>
+
+  <!-- Bottom Feature Pills -->
+  <g font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="20" font-weight="700">
+    <rect x="112" y="472" width="250" height="54" rx="10" fill="#0f172a" stroke="#fbbf24" stroke-width="1.5"/>
+    <text x="237" y="506" fill="#fde68a" text-anchor="middle">&lt;= 0.0005° vs pvlib</text>
+
+    <rect x="384" y="472" width="268" height="54" rx="10" fill="#0f172a" stroke="#38bdf8" stroke-width="1.5"/>
+    <text x="518" y="506" fill="#bae6fd" text-anchor="middle">forbid(unsafe_code)</text>
+
+    <rect x="674" y="472" width="256" height="54" rx="10" fill="#0f172a" stroke="#10b981" stroke-width="1.5"/>
+    <text x="802" y="506" fill="#a7f3d0" text-anchor="middle">WebGPU / CPU Parity</text>
+
+    <rect x="952" y="472" width="216" height="54" rx="10" fill="#0f172a" stroke="#94a3b8" stroke-width="1.5"/>
+    <text x="1060" y="506" fill="#e2e8f0" text-anchor="middle">Apache-2.0</text>
+  </g>
+</svg>
