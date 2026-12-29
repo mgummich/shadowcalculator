@@ -15,5 +15,5 @@ OpenSun computes solar geometry, 3D building/terrain shadows, Sky View Factor (`
 
 ## Consequences
 
-- **Positive**: Bit-identical deterministic results across native tests and WASM; `< 0.0005°` SPA agreement with `pvlib` (`629` cases); `0` `unsafe` blocks; `0` npm runtime framework vulnerabilities; ~`1.4 MiB` self-contained WASM bundle deployable to static GitHub Pages.
+- **Positive**: Bit-identical deterministic results across native tests and WASM; `< 0.0005°` SPA agreement with `pvlib` (`629` cases); `0` `unsafe` blocks; `0` npm runtime framework vulnerabilities; `1488.5 KiB` self-contained WASM bundle deployable to static GitHub Pages.
 - **Trade-offs**: Requires `wasm32-unknown-unknown` + pinned `wasm-bindgen-cli 0.2.131` for web builds, and dual CPU+GPU evaluation when verifying live WebGPU parity on spatial grids (`<= 4,096` cells).

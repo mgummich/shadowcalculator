@@ -1,9 +1,9 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
-  <img alt="OpenSun" src="docs/assets/logo-light.svg" width="340" height="68">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/mgummich/shadowcalculator/main/docs/assets/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/mgummich/shadowcalculator/main/docs/assets/logo-light.svg">
+  <img alt="OpenSun" src="https://raw.githubusercontent.com/mgummich/shadowcalculator/main/docs/assets/logo-light.svg" width="340" height="68">
 </picture>
 
 Deterministic 3D solar, shadow, Sky View Factor (`SVF`), Global Tilted Irradiance (`GTI`), and PV yield engine in pure Rust + WebAssembly, with parity-verified WebGPU spatial heatmaps and explicit geodata provenance.
@@ -17,7 +17,7 @@ Deterministic 3D solar, shadow, Sky View Factor (`SVF`), Global Tilted Irradianc
 
 <br>
 
-<img src="docs/assets/hero-preview.svg" alt="OpenSun 3D LoD2 shadow, DEM horizon, SVF, Hay-Davies GTI, and parity-gated WebGPU spatial heatmap pipeline" width="840">
+<img src="https://raw.githubusercontent.com/mgummich/shadowcalculator/main/docs/assets/hero-preview.svg" alt="OpenSun 3D LoD2 shadow, DEM horizon, SVF, Hay-Davies GTI, and parity-gated WebGPU spatial heatmap pipeline" width="840">
 
 </div>
 

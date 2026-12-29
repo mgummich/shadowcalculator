@@ -175,6 +175,11 @@ pub fn check_architecture(root: &Path) -> Result<(), String> {
                 &mut failures,
             );
         }
+
+        let benches_dir = dir.join("benches");
+        if benches_dir.is_dir() {
+            scan_rust_dir(root, &benches_dir, &pkg_name, false, false, &mut failures);
+        }
     }
 
     for aux_dir in [root.join("examples"), root.join("tests")] {
