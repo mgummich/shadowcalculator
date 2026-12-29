@@ -1,20 +1,34 @@
-# OpenSun
+<div align="center">
 
-Deterministic 3D solar, shadow, Sky View Factor (`SVF`), Global Tilted Irradiance (`GTI`), and PV yield analysis in pure Rust + WebAssembly, with parity-verified WebGPU spatial heatmaps and explicit geodata provenance.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/logo-light.svg">
+  <img alt="OpenSun" src="docs/assets/logo-light.svg" width="340" height="68">
+</picture>
 
-[![CI and Pages](https://github.com/mgummich/shadowcalculator/actions/workflows/ci.yml/badge.svg)](https://github.com/mgummich/shadowcalculator/actions)
-[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Live Demo](https://img.shields.io/badge/demo-GitHub%20Pages-2ea44f)](https://mgummich.github.io/shadowcalculator/)
+Deterministic 3D solar, shadow, Sky View Factor (`SVF`), Global Tilted Irradiance (`GTI`), and PV yield engine in pure Rust + WebAssembly, with parity-verified WebGPU spatial heatmaps and explicit geodata provenance.
 
-## Install & Local Quickstart
+[![CI](https://img.shields.io/github/actions/workflow/status/mgummich/shadowcalculator/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/mgummich/shadowcalculator/actions)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-2563eb?style=flat-square)](LICENSE)
+[![Rust 2024](https://img.shields.io/badge/rust-2024%20%7C%20forbid(unsafe)-dea584?style=flat-square)](Cargo.toml)
+[![Live Demo](https://img.shields.io/badge/live%20demo-GitHub%20Pages-16a34a?style=flat-square)](https://mgummich.github.io/shadowcalculator/)
+
+[Quickstart](#quick-install) · [Live Demo](https://mgummich.github.io/shadowcalculator/) · [Docs](docs/index.md) · [Examples](examples/) · [Changelog](CHANGELOG.md)
+
+<br>
+
+<img src="docs/assets/hero-preview.svg" alt="OpenSun 3D LoD2 shadow, DEM horizon, SVF, Hay-Davies GTI, and parity-gated WebGPU spatial heatmap pipeline" width="840">
+
+</div>
+
+## Quick Install
 
 ```sh
-git clone https://github.com/mgummich/shadowcalculator.git
-cd shadowcalculator
-make setup && make dev
+git clone https://github.com/mgummich/shadowcalculator.git && cd shadowcalculator && just setup && just dev
 ```
 
-Or depend on the root `opensun` library façade (or individual workspace crates) in [Cargo.toml](Cargo.toml).
+> [!TIP]
+> Explore instantly in the browser at [mgummich.github.io/shadowcalculator](https://mgummich.github.io/shadowcalculator/?scene=buildings&t=2026-06-21T10:00:00Z&zoom=17), or depend directly on the root `opensun` library façade in [Cargo.toml](Cargo.toml).
 
 ## Minimal Working Example
 
@@ -34,21 +48,40 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-## Key Features & Differentiators
+## Key Features
 
 - **Reference-Grade Solar & Irradiance Physics**: NREL SPA (`<= 0.0005°` vs `pvlib` across `629` cases), Ineichen-Perez clear-sky `DNI`/`GHI`/`DHI`, Hay-Davies (1980) anisotropic `GTI`, hemispherical `SVF`, and NREL PVWatts v5 `kWh/kWp` yield.
 - **Surveyed 3D LoD2 Roofs, UTM/ETRS89 CRS & DEM-Draped Shadows**: 6th-order Krüger Transverse Mercator CityJSON reprojection (`< 0.1 mm`), Möller–Trumbore pitched-roof + gable-curtain ray/shadow casting, sloped-DEM shadow draping, and seasonal deciduous canopy phenology.
 - **Parity-Gated WebGPU Spatial Heatmaps**: W3C WebGPU WGSL compute shader (`opensun-shadow-gpu`) verified on every run against the authoritative `f64` Rust CPU engine (`validate_gpu_parity`) with automatic CPU fallback.
 - **Honest Geodata Provenance**: Multi-provider conflation (CityJSON + Overture + OpenStreetMap + Terrarium DEM) tracks separate footprint, height, and roof confidence tiers without ever upgrading inferred heights to surveyed truth.
-- **Zero-`unsafe` Pure-Rust Stack**: `unsafe_code = "forbid"` across the entire workspace, `~1.4 MiB` static WASM bundle, and dynamic ODbL/Terrarium/CityJSON legal attribution.
+- **Zero-`unsafe` Pure-Rust Stack**: `unsafe_code = "forbid"` across all workspace crates, `~1.45 MiB` static WASM bundle, and dynamic ODbL/Terrarium/CityJSON legal attribution.
 
-## Documentation
+<details>
+<summary><strong>Workspace Crate Map (Root Façade + 13 Domain Crates)</strong></summary>
+
+| Path | Responsibility |
+| --- | --- |
+| `src/lib.rs` (`opensun`) | Curated public Rust library façade re-exporting domain crates and providers |
+| `crates/data-model` | Authoritative WGS84 world model, `DataQualityResult`, `Failure`, GeoJSON validator |
+| `crates/solar` | NREL SPA, orbital distance, Ineichen-Perez clear-sky, Hay-Davies `GTI`, PVWatts v5 |
+| `crates/geometry` | WGS84 <-> local metric ENU, polygons-with-holes, 3D LoD2 roof meshes, Möller–Trumbore rays |
+| `crates/terrain` | Terrarium/Mapbox DEM decoding, bilinear tile grid, curvature/refraction horizon march |
+| `crates/provider-{osm,overture,cityjson}` | Untrusted external geodata parsers and 6th-order Krüger UTM/ETRS89 reprojection |
+| `crates/shadow-cpu` | Deterministic `f64` reference engine (BVH visibility, 3D roofs, DEM draping, `SVF`, `GTI`, grids) |
+| `crates/shadow-gpu` | Private `f32` buffer packer, W3C WebGPU WGSL shader, `f32` emulator, `validate_gpu_parity` |
+| `crates/analysis` | Multi-provider union-find conflation, scene import, and parity-gated GPU/CPU orchestration |
+| `crates/opensun-web` | `wasm32-unknown-unknown` UI (`web-sys`), thin JS MapLibre/WebGPU bridge, `window.__opensun` seam |
+| `crates/validation` & `crates/xtask` | `629`-case `pvlib` suite, `REF-01..16`, `DQ-01..12`, DAG & SPDX audits, WASM bundler |
+
+</details>
+
+## Documentation & Examples
 
 - [Documentation Hub (`docs/index.md`)](docs/index.md) & [AI Context TOC (`docs/llms.txt`)](docs/llms.txt)
-- [5-Minute Getting Started Tutorial](docs/tutorials/getting-started.md)
-- [How to Import CityJSON & Overture Geodata](docs/guides/importing-geodata.md)
-- [System Architecture](docs/explanation/architecture.md) & [Scientific Validation (`REF-01..16`)](docs/explanation/scientific-validation.md)
-- [World Model & Data-Quality Reference](docs/reference/data-model.md) & [Runnable Rust Examples (`examples/`)](examples)
+- [5-Minute Getting Started Tutorial](docs/tutorials/getting-started.md) & [Runnable Rust Examples (`examples/`)](examples/)
+- [How to Import CityJSON & Overture Geodata](docs/guides/importing-geodata.md) & [Troubleshooting](docs/guides/troubleshooting.md)
+- [System Architecture & Mermaid Data Flow](docs/explanation/architecture.md) & [Architecture Decision Records (`docs/adr/`)](docs/adr/)
+- [Scientific Validation (`REF-01..16`)](docs/explanation/scientific-validation.md) & [World Model Reference](docs/reference/data-model.md)
 
 ## Contributing & License
 

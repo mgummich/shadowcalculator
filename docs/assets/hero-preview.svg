@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 268" width="880" height="268" role="img" aria-label="OpenSun 3D Solar, LoD2 Shadow, SVF, Hay-Davies GTI, and Parity-Gated WebGPU Spatial Grid Architecture">
+  <rect x="2" y="2" width="876" height="264" rx="12" fill="#0f172a" stroke="#334155" stroke-width="2"/>
+
+  <!-- Left Scene Card: Physical 3D Ray, LoD2 Roof, DEM & SVF -->
+  <rect x="20" y="20" width="490" height="228" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="36" y="44" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#94a3b8">f64 REFERENCE PHYSICS · NREL SPA · LOD2 3D ROOFS · DEM HORIZON</text>
+
+  <!-- Hemispherical SVF dome around observer -->
+  <path d="M 296 196 A 78 78 0 0 1 452 196" fill="none" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <path d="M 322 196 A 52 52 0 0 1 426 196" fill="none" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1"/>
+  <circle cx="374" cy="196" r="4.5" fill="#38bdf8"/>
+  <text x="356" y="132" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" fill="#7dd3fc">SVF 0.76 · GTI 842 W/m²</text>
+
+  <!-- Sloped DEM ground profile -->
+  <path d="M 36 206 Q 190 198 340 196 L 492 184" fill="none" stroke="#64748b" stroke-width="2"/>
+  <text x="394" y="214" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="10" fill="#94a3b8">Terrarium DEM + ENU</text>
+
+  <!-- Sun & SPA Ray -->
+  <circle cx="70" cy="80" r="14" fill="#fbbf24"/>
+  <line x1="88" y1="90" x2="294" y2="196" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5 4"/>
+  <line x1="88" y1="84" x2="370" y2="193" stroke="#fde047" stroke-opacity="0.65" stroke-width="1.4"/>
+  <text x="94" y="76" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" fill="#fde68a">SPA &lt;= 0.0005° (629 pvlib)</text>
+
+  <!-- DEM-draped cast shadow -->
+  <polygon points="186,200 296,196 312,204 202,208" fill="#020617" fill-opacity="0.65" stroke="#475569" stroke-width="1"/>
+  <text x="214" y="224" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="10" fill="#cbd5e1">DEM-draped 3D ridge shadow</text>
+
+  <!-- 3D LoD2 Gabled Building -->
+  <polygon points="134,148 160,136 160,201 134,203" fill="#60a5fa"/>
+  <polygon points="160,136 186,148 186,200 160,201" fill="#3b82f6"/>
+  <polygon points="134,148 147,122 173,110 160,136" fill="#bfdbfe"/>
+  <polygon points="147,122 173,110 186,148 160,136" fill="#93c5fd"/>
+  <text x="44" y="236" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="10" fill="#93c5fd">Surveyed LoD2 (EPSG:25832 UTM)</text>
+
+  <!-- Right Card: 2D Spatial Heatmap + CPU/WebGPU Parity + Provenance -->
+  <rect x="528" y="20" width="332" height="228" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+  <text x="544" y="44" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="11" font-weight="700" fill="#94a3b8">2D SPATIAL HEATMAP · WEBGPU PARITY</text>
+
+  <!-- 4x3 Accessible Heatmap Grid (Color + Text Label) -->
+  <g font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="10.5" font-weight="700" text-anchor="middle">
+    <rect x="544" y="60" width="56" height="34" rx="4" fill="#d97706"/><text x="572" y="81" fill="#fff">15.8h</text>
+    <rect x="606" y="60" width="56" height="34" rx="4" fill="#d97706"/><text x="634" y="81" fill="#fff">15.5h</text>
+    <rect x="668" y="60" width="56" height="34" rx="4" fill="#b45309"/><text x="696" y="81" fill="#fff">12.2h</text>
+    <rect x="730" y="60" width="56" height="34" rx="4" fill="#d97706"/><text x="758" y="81" fill="#fff">15.8h</text>
+
+    <rect x="544" y="100" width="56" height="34" rx="4" fill="#b45309"/><text x="572" y="121" fill="#fff">11.0h</text>
+    <rect x="606" y="100" width="56" height="34" rx="4" fill="#334155"/><text x="634" y="121" fill="#cbd5e1">0.0h</text>
+    <rect x="668" y="100" width="56" height="34" rx="4" fill="#475569"/><text x="696" y="121" fill="#e2e8f0">3.5h</text>
+    <rect x="730" y="100" width="56" height="34" rx="4" fill="#b45309"/><text x="758" y="121" fill="#fff">12.8h</text>
+
+    <rect x="544" y="140" width="56" height="34" rx="4" fill="#d97706"/><text x="572" y="161" fill="#fff">14.8h</text>
+    <rect x="606" y="140" width="56" height="34" rx="4" fill="#92400e"/><text x="634" y="161" fill="#fff">8.5h</text>
+    <rect x="668" y="140" width="56" height="34" rx="4" fill="#b45309"/><text x="696" y="161" fill="#fff">11.8h</text>
+    <rect x="730" y="140" width="56" height="34" rx="4" fill="#d97706"/><text x="758" y="161" fill="#fff">15.2h</text>
+  </g>
+
+  <!-- Parity & Provenance Status Pills -->
+  <rect x="544" y="186" width="300" height="24" rx="5" fill="#064e3b" stroke="#10b981" stroke-width="1"/>
+  <text x="554" y="202" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="10" font-weight="600" fill="#a7f3d0">validate_gpu_parity: PASS (&lt; 0.05h vs CPU)</text>
+
+  <rect x="544" y="216" width="94" height="20" rx="4" fill="#1e3a8a"/><text x="591" y="230" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="9.5" fill="#bfdbfe" text-anchor="middle">Surveyed</text>
+  <rect x="646" y="216" width="94" height="20" rx="4" fill="#14532d"/><text x="693" y="230" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="9.5" fill="#bbf7d0" text-anchor="middle">Explicit</text>
+  <rect x="748" y="216" width="96" height="20" rx="4" fill="#7c2d12"/><text x="796" y="230" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="9.5" fill="#fed7aa" text-anchor="middle">Inferred</text>
+</svg>

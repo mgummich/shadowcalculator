@@ -4,7 +4,7 @@ Documentation for **OpenSun** is organized following the [Diátaxis](https://dia
 
 ## Tutorials (Learning-Oriented)
 
-- [Getting Started (5-Minute Quickstart)](tutorials/getting-started.md) — Install prerequisites, run `make check`, and launch interactive 3D shadow, `SVF`, `GTI`, and spatial heatmap scenes locally.
+- [Getting Started (5-Minute Quickstart)](tutorials/getting-started.md) — Install prerequisites, run `just check`, and launch interactive 3D shadow, `SVF`, `GTI`, and spatial heatmap scenes locally.
 - [Runnable Rust Example (`examples/solar_shadow_gti.rs`)](../examples/solar_shadow_gti.rs) — End-to-end Rust program importing `EPSG:25832` LoD2 CityJSON and evaluating NREL SPA sun position, 3D shadow visibility, `SVF`, Hay-Davies `GTI`, and NREL PVWatts v5 yield.
 
 ## How-To Guides (Task-Oriented)

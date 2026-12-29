@@ -6,7 +6,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
-- Standardized Diátaxis `docs/` structure (`tutorials/`, `guides/`, `reference/`, `explanation/`, `adr/`, `llms.txt`), root `opensun` Rust library façade (`src/lib.rs`), runnable `examples/`, black-box Rust integration `tests/`, `.github/` governance templates, and `Makefile` developer interface.
+- Standardized Diátaxis `docs/` structure (`tutorials/`, `guides/`, `reference/`, `explanation/`, `adr/`, `assets/`, `llms.txt`), dual-theme `<picture>` SVG brand & architecture hero in `README.md`, root `opensun` Rust library façade (`src/lib.rs`), runnable `examples/`, Cargo `benches/`, black-box Rust integration `tests/`, `.github/` governance templates, and `justfile` developer interface.
 
 ## [0.1.0] - 2026-12-28
 

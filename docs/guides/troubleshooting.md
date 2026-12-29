@@ -2,7 +2,7 @@
 
 Common setup, WebAssembly, Playwright E2E, and geodata diagnostics.
 
-## `wasm-bindgen` Version Mismatch During `make build`
+## `wasm-bindgen` Version Mismatch During `just build`
 
 **Symptom**: `it looks like the Rust project used to create this Wasm file was linked against version of wasm-bindgen that uses a different bindgen format`
 
@@ -16,7 +16,7 @@ cargo install --locked wasm-bindgen-cli --version 0.2.131
 
 **Symptom**: `cargo clippy --target wasm32-unknown-unknown` reports missing `core`.
 
-**Fix**: Add the WASM target to your active `rustup` toolchain (and ensure `rustup`'s `cargo`/`rustc` precede any standalone Homebrew `rust` binary on `PATH`; `Makefile` handles `/opt/homebrew/opt/rustup/bin` automatically):
+**Fix**: Add the WASM target to your active `rustup` toolchain (and ensure `rustup`'s `cargo`/`rustc` precede any standalone Homebrew `rust` binary on `PATH`; `justfile` handles `/opt/homebrew/opt/rustup/bin` automatically):
 
 ```sh
 rustup target add wasm32-unknown-unknown

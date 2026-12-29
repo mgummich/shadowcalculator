@@ -16,7 +16,7 @@ Phases 1–7 complete in 100% pure Rust + WebAssembly (`Cargo.toml`, 13 crates u
 | P7-GRID-GPU | VERIFIED | integrator + builders (`a01592b2`, `08b358ad`) | `crates/shadow-cpu/src/grid.rs`, `crates/shadow-gpu/src/{pack,wgsl,emulate,parity,lib}.rs`, `crates/analysis/src/spatial_grid.rs` | 2D `spatial_exposure_grid` (`<= 4096` cells), `SPATIAL_GRID_WGSL` (`@workgroup_size(64)`, 2 uniform + 8 storage buffers), `emulate_wgsl_f32`, `validate_gpu_parity` + automatic CPU fallback (`REF-16`) |
 | P5-7-WEB-E2E | VERIFIED | integrator | `crates/opensun-web/src/{app,bridge,diagnostics,map_geojson}.rs`, `static/maplibre-bridge.js`, `tests/e2e/phase5-phase7.spec.ts` | 3D roof inspector status, SVF/GTI/PV readout, accessible `10x10` spatial heatmap overlay (colour tier + `"Xh"` text label), WebGPU browser bridge + CPU fallback, 34 Playwright E2E scenarios |
 | P5-7-CRITIC | VERIFIED | critic (`528ab5d6`) | `crates/*`, `tests/e2e/*`, `docs/*` | Round 1 surfaced 6 defects (all fixed + regression-tested); Round 2 `PASS` (`0` defects) |
-| OSS-BLUEPRINT | VERIFIED | integrator | `Makefile`, `.github/*`, `src/lib.rs`, `examples/*`, `tests/*`, `docs/*` | Standardized `Makefile` interface, Diátaxis `docs/` + `adr/` + `llms.txt`, root `opensun` library façade, runnable `examples/solar_shadow_gti.rs`, black-box `tests/`, and CI doc-rot guardrails |
+| OSS-BLUEPRINT | VERIFIED | integrator | `justfile`, `.github/*`, `src/lib.rs`, `examples/*`, `tests/*`, `docs/*` | Standardized `justfile` interface, Diátaxis `docs/` + `adr/` + `assets/` + `llms.txt`, root `opensun` library façade, runnable `examples/solar_shadow_gti.rs`, Cargo `benches/`, black-box `tests/`, and CI doc-rot guardrails |
 
 ## Baseline & Verification
 

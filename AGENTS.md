@@ -5,12 +5,12 @@ Priority order: `correctness -> scientific validity -> determinism -> verificati
 ## 1. Commands
 
 ```sh
-make setup                                   # Install wasm32 target, npm packages, Playwright Chromium
+just setup                                   # Install wasm32 target, npm packages, Playwright Chromium
 cargo test -p opensun-solar                  # Run a single crate's unit tests
 cargo test -p opensun-validation ref15       # Run a single scientific reference test by name
-make check                                   # Full local CI gate (fmt --check + lint + workspace tests)
-make docs-check                              # Doctests, examples, rustdoc (-D warnings), Markdown links
-make build                                   # Build production WASM + MapLibre bundle in dist/
+just check                                   # Full local CI gate (fmt --check + lint + workspace tests)
+just docs-check                              # Doctests, examples, rustdoc (-D warnings), Markdown/HTML links
+just build                                   # Build production WASM + MapLibre bundle in dist/
 OPENSUN_E2E_PORT=4185 npm run test:e2e       # Run all 34 headless Chromium Playwright E2E scenarios
 ```
 
@@ -51,7 +51,7 @@ Canonical deep dives:
 - Use `opensun-shadow-cpu` (`f64`, ordered `BTreeMap`/`BTreeSet`) as deterministic scientific truth; units are **metres**, **radians**, **UTC epoch ms**, **WGS84 degrees at geo boundaries**, **local metric ENU** internally.
 - Validate untrusted data once at provider/router boundaries; preserve `DataQualityResult` and `Failure::DataLimitation` disclosures so uncertain/inferred geometry is never presented as surveyed.
 - Validate WebGPU output against `opensun-shadow-cpu` via `validate_gpu_parity` with automatic CPU fallback.
-- Satisfy the matching verification gate (`make check`, `make docs-check`, targeted/full Playwright CLI E2E + inspected screenshots for UI) with real command evidence before claiming `VERIFIED`.
+- Satisfy the matching verification gate (`just check`, `just docs-check`, targeted/full Playwright CLI E2E + inspected screenshots for UI) with real command evidence before claiming `VERIFIED`.
 - Isolate subagent file ownership before fan-out (`Sonnet` builds/investigates/integrates; `Opus` critiques only with `PASS | FAIL` + ranked defects).
 
 ### ASK FIRST
