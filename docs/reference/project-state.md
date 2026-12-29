@@ -17,6 +17,7 @@ Phases 1–7 complete in 100% pure Rust + WebAssembly (`Cargo.toml`, 13 crates u
 | P5-7-WEB-E2E | VERIFIED | integrator | `crates/opensun-web/src/{app,bridge,diagnostics,map_geojson}.rs`, `static/maplibre-bridge.js`, `tests/e2e/phase5-phase7.spec.ts` | 3D roof inspector status, SVF/GTI/PV readout, accessible `10x10` spatial heatmap overlay (colour tier + `"Xh"` text label), WebGPU browser bridge + CPU fallback, 34 Playwright E2E scenarios |
 | P5-7-CRITIC | VERIFIED | critic (`528ab5d6`) | `crates/*`, `tests/e2e/*`, `docs/*` | Round 1 surfaced 6 defects (all fixed + regression-tested); Round 2 `PASS` (`0` defects) |
 | OSS-BLUEPRINT | VERIFIED | integrator | `justfile`, `.github/*`, `src/lib.rs`, `examples/*`, `tests/*`, `docs/*` | Standardized `justfile` interface, Diátaxis `docs/` + `adr/` + `assets/` + `llms.txt`, root `opensun` library façade, runnable `examples/solar_shadow_gti.rs`, Cargo `benches/`, black-box `tests/`, and CI doc-rot guardrails |
+| PERF-SIMPLIFY | VERIFIED | integrator | `crates/solar/*`, `crates/shadow-cpu/*`, `crates/analysis/*`, `crates/opensun-web/*`, `crates/xtask/*` | Flat binary `ObstacleBvh`, tile-cached `TileSampler`, centralized `PreparedClearSkyGti`, stateless `PreparedScene` reuse (`analyze_point_with_prepared`), and hardened `xtask serve` (`431` header bounds) |
 
 ## Baseline & Verification
 
@@ -38,8 +39,9 @@ Phases 1–7 complete in 100% pure Rust + WebAssembly (`Cargo.toml`, 13 crates u
 
 ## Performance (Measured)
 
-- Full 201-test Rust workspace suite (incl. 629 `pvlib` cases, 3D roof duality, 1296-ray courtyard SVF, 10x10 CPU+WGSL spatial grids): `~1.4 s` debug test binaries.
-- Production WASM bundle (`dist/opensun_web_bg.wasm`, `opt-level = 3`, `lto = "thin"`): `1426.5 KiB` uncompressed, zero JS framework or `wgpu` bloat.
+- Full Rust workspace test suite (incl. 629 `pvlib` cases, 3D roof duality, 1296-ray courtyard SVF, 10x10 CPU+WGSL spatial grids): `~1.4 s` debug test binaries.
+- Urban `--release` benchmark (`cargo bench -p opensun-analysis --bench urban_workloads`, 900 candidates -> 300 buildings incl. 100 LoD2 3D roofs + 9 zoom-14 DEM tiles): `conflate = 17.12 ms`, `analyze_point_dem = 3.10 ms`, `annual_365d = 76.51 ms`, `spatial_grid_16x16_dem = 425.93 ms` (WebGPU parity), `prepared_slider_60f = 161.19 ms` (`2.69 ms/frame`).
+- Production WASM bundle (`dist/opensun_web_bg.wasm`, `opt-level = 3`, `lto = "thin"`): `1488.5 KiB` uncompressed, zero JS framework or `wgpu` bloat.
 
 ## Durable Decisions
 

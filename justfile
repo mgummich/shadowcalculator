@@ -71,6 +71,8 @@ docs-check:
     fence = re.compile(r"```.*?```", re.S)
     md_link = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
     html_attr = re.compile(r"""\b(?:src|srcset)=["\x27]([^"\x27]+)["\x27]""")
+    raw_prefix = "https://raw.githubusercontent.com/mgummich/shadowcalculator/main/"
+    repo_root = pathlib.Path(".").resolve()
     skip_dirs = {".git", "target", "node_modules", "dist", "artifacts"}
     md_files = sorted(p for p in pathlib.Path(".").rglob("*.md") if not (set(p.parts) & skip_dirs))
     bad = []
@@ -81,7 +83,14 @@ docs-check:
             targets.extend(part.strip().split()[0] for part in attr.split(",") if part.strip())
         for raw_target in targets:
             raw = raw_target.split("#")[0].strip()
-            if not raw or raw.startswith(("http://", "https://", "mailto:", "data:", "<")):
+            if not raw:
+                continue
+            if raw.startswith(raw_prefix):
+                rel_asset = raw[len(raw_prefix):]
+                if not (repo_root / rel_asset).resolve().exists():
+                    bad.append(f"{md}: broken raw.githubusercontent.com asset -> {rel_asset}")
+                continue
+            if raw.startswith(("http://", "https://", "mailto:", "data:", "<")):
                 continue
             if not (md.parent / raw).resolve().exists():
                 bad.append(f"{md}: broken link -> {raw}")
