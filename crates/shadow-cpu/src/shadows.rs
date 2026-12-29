@@ -1,7 +1,7 @@
 //! Instantaneous planar and terrain-draped shadow projection in the scene ENU frame.
 
 use crate::scene::{
-    ObstacleClass, PreparedObstacle, TerrainInput, ground_elevation, prepare_scene,
+    ObstacleClass, PreparedObstacle, PreparedScene, TerrainInput, ground_elevation, prepare_scene,
     resolve_obstacle_transmission,
 };
 use crate::visibility::{SunAngles, When, resolve_sun_at_coords, sun_direction_enu};
@@ -529,6 +529,25 @@ pub fn projected_shadows_with_options(
     when: When,
     options: ProjectedShadowsOptions<'_>,
 ) -> OpenSunResult<SceneShadows> {
+    if let Some(ph) = options.plane_height
+        && !ph.is_finite()
+    {
+        return Err(Failure::malformed(format!(
+            "plane_height must be finite metres, got {ph}"
+        )));
+    }
+    let prepared = prepare_scene(scene, options.terrain)?;
+    projected_shadows_from_prepared(scene.origin, &prepared, when, options)
+}
+
+/// Project an already-prepared [`PreparedScene`] anchored at `scene_origin`, avoiding repeated
+/// WGS84-to-ENU footprint conversion and 3D LoD2 roof triangulation across interactive time steps.
+pub fn projected_shadows_from_prepared(
+    scene_origin: SceneOrigin,
+    prepared: &PreparedScene,
+    when: When,
+    options: ProjectedShadowsOptions<'_>,
+) -> OpenSunResult<SceneShadows> {
     let plane_height = options.plane_height;
     let terrain = options.terrain;
     let at = options.at;
@@ -541,23 +560,22 @@ pub fn projected_shadows_with_options(
         )));
     }
 
-    let prepared = prepare_scene(scene, terrain)?;
-    let origin_ground = ground_elevation(terrain, scene.origin.lon, scene.origin.lat)?;
+    let origin_ground = ground_elevation(terrain, scene_origin.lon, scene_origin.lat)?;
     let resolved_plane_height = plane_height.unwrap_or(origin_ground);
-    let where_origin = at.unwrap_or(scene.origin);
+    let where_origin = at.unwrap_or(scene_origin);
     let resolved_sun = resolve_sun_at_coords(where_origin.lon, where_origin.lat, when)?;
     let dir = sun_direction_enu(resolved_sun.sun);
     let scene_origin_ll = LonLatDeg {
-        lon: scene.origin.lon,
-        lat: scene.origin.lat,
+        lon: scene_origin.lon,
+        lat: scene_origin.lat,
     };
 
     let mut limitation_map: BTreeMap<(&'static str, String), Failure> = BTreeMap::new();
     let mut record_limitation = |f: Failure| {
         limitation_map.insert((f.kind_str(), f.detail().to_string()), f);
     };
-    for lim in prepared.limitations {
-        record_limitation(lim);
+    for lim in &prepared.limitations {
+        record_limitation(lim.clone());
     }
 
     let mut obstacles: Vec<&PreparedObstacle> = prepared

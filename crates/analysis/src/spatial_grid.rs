@@ -2,7 +2,7 @@
 //! mandatory CPU-vs-GPU numerical parity verification, and automatic deterministic CPU fallback.
 
 use crate::clock::Clock;
-use crate::geo::{AnalysisBBox, solar_day_window};
+use crate::geo::{AnalysisBBox, solar_day_sample_bounds, solar_day_window};
 use crate::scene_load::{LoadedScene, SourceInfo};
 use opensun_data_model::OpenSunResult;
 use opensun_shadow_cpu::{
@@ -94,13 +94,7 @@ where
     let center_lon = 0.5 * (r.bbox.west + r.bbox.east);
     let day = solar_day_window(center_lon, r.timestamp);
     let step_ms = interval_minutes * 60_000.0;
-    let half_ms = 0.5 * step_ms;
-    let (sample_start, sample_end) = if step_ms <= day.end - day.start {
-        let eps_ms = (half_ms * 1e-6).min(1.0);
-        (day.start + half_ms, (day.end - half_ms) + eps_ms)
-    } else {
-        (day.start, day.end)
-    };
+    let (sample_start, sample_end) = solar_day_sample_bounds(day, step_ms);
 
     let terrain = r.loaded.terrain.as_ref();
     let cpu_req = SpatialGridRequest {

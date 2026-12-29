@@ -535,6 +535,13 @@ export async function executeWebGpuSpatialGrid(
       error: `invalid spatial grid cellCount (${cellCount}); using CPU reference engine`,
     };
   }
+  if (!Number.isInteger(workgroupCount) || workgroupCount <= 0) {
+    return {
+      ok: false,
+      outF32: null,
+      error: `invalid spatial grid workgroupCount (${workgroupCount}); using CPU reference engine`,
+    };
+  }
   if (typeof navigator === "undefined" || !navigator.gpu) {
     return {
       ok: false,

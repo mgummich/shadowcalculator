@@ -1,5 +1,6 @@
 //! Hemispherical Sky View Factor (SVF) via deterministic stratified sky-dome ray casting.
 
+use crate::bvh::RayAccel;
 use crate::exposure::LimitationCollector;
 use crate::scene::{
     LEAF_OFF_TRANSMISSION, Observer, PreparedScene, TerrainInput, prepare_scene,
@@ -7,7 +8,7 @@ use crate::scene::{
 };
 use crate::visibility::{SunAngles, observer_position_and_ground, sun_direction_enu};
 use opensun_data_model::{Failure, OpenSunResult, Scene};
-use opensun_geometry::{RayHit, Vec3, ray_vs_prism, ray_vs_roof_mesh};
+use opensun_geometry::Vec3;
 use opensun_solar::surface_cos_incidence;
 use opensun_terrain::{HorizonMarchOptions, march_terrain_horizon};
 use serde::{Deserialize, Serialize};
@@ -56,26 +57,6 @@ fn validate_svf_options(options: SkyViewOptions) -> OpenSunResult<()> {
         )));
     }
     Ok(())
-}
-
-fn building_blocks_ray(prepared: &PreparedScene, origin: Vec3, dir: Vec3) -> bool {
-    for b in &prepared.buildings {
-        if b.prisms
-            .iter()
-            .any(|prism| matches!(ray_vs_prism(origin, dir, prism), RayHit::Hit { .. }))
-        {
-            return true;
-        }
-        if let Some((mesh, eaves_u)) = &b.roof_mesh
-            && matches!(
-                ray_vs_roof_mesh(origin, dir, mesh, *eaves_u),
-                RayHit::Hit { .. }
-            )
-        {
-            return true;
-        }
-    }
-    false
 }
 
 fn sky_view_core(
@@ -135,6 +116,9 @@ fn sky_view_core(
     collector.record_all(prepared.limitations.iter().cloned());
 
     let tilt = observer.surface.map_or(0.0, |s| s.tilt_rad);
+    let accel = prepared.accel();
+    let has_active_veg = veg_trans.iter().any(|&eff| eff < 1.0);
+    let mut hit_veg_indices = Vec::new();
     let mut raw_h = 0.0_f64;
     let mut norm_h = 0.0_f64;
     let mut raw_s = 0.0_f64;
@@ -174,21 +158,23 @@ fn sky_view_core(
                     altitude_rad: alt_mid,
                     azimuth_rad: az,
                 });
-                if building_blocks_ray(prepared, origin, dir) {
+                let ray = RayAccel::new(origin, dir);
+                if accel.buildings.any_hit(&prepared.buildings, &ray) {
                     0.0
+                } else if !has_active_veg {
+                    1.0
                 } else {
+                    accel
+                        .vegetation
+                        .collect_hits(&prepared.vegetation, &ray, &mut hit_veg_indices);
                     let mut att = 1.0;
-                    for (v_idx, v) in prepared.vegetation.iter().enumerate() {
+                    for &v_idx in &hit_veg_indices {
                         let eff = veg_trans[v_idx];
                         if eff >= 1.0 {
                             continue;
                         }
-                        if v.prisms.iter().any(|prism| {
-                            matches!(ray_vs_prism(origin, dir, prism), RayHit::Hit { .. })
-                        }) {
-                            veg_hit[v_idx] = true;
-                            att *= eff;
-                        }
+                        veg_hit[v_idx] = true;
+                        att *= eff;
                     }
                     att
                 }

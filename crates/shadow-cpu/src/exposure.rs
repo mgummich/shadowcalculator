@@ -1,9 +1,10 @@
 //! Temporal direct-sun exposure and clear-sky direct POA irradiation over an arbitrary time window.
 
-use crate::scene::{Observer, TerrainInput, prepare_scene, validate_observer};
+use crate::scene::{Observer, PreparedScene, TerrainInput, prepare_scene, validate_observer};
 use crate::svf::{SkyViewOptions, sky_view_with_prepared};
 use crate::visibility::{
-    When, observer_position_and_ground, resolve_sun_at_coords, visibility_sample_only,
+    PointVisibility, When, observer_position_and_ground, resolve_sun_at_coords,
+    visibility_sample_only,
 };
 use opensun_data_model::{Failure, OpenSunResult, Scene};
 use opensun_solar::{
@@ -152,6 +153,18 @@ pub fn point_exposure_in_window(
     window_override: Option<Interval>,
     terrain: Option<&TerrainInput>,
 ) -> OpenSunResult<Exposure> {
+    Ok(point_visibility_and_exposure_in_window(scene, request, window_override, terrain)?.1)
+}
+
+/// Evaluate both instantaneous [`PointVisibility`] at `request.now` (defaulting to `request.start`)
+/// and full-window [`Exposure`] in one pass, sharing a single scene preparation, sky-view-factor
+/// evaluation, and instantaneous visibility sample.
+pub fn point_visibility_and_exposure_in_window(
+    scene: &Scene,
+    request: &ExposureRequest,
+    window_override: Option<Interval>,
+    terrain: Option<&TerrainInput>,
+) -> OpenSunResult<(PointVisibility, Exposure)> {
     validate_observer(&request.observer)?;
     if !request.interval_minutes.is_finite()
         || request.interval_minutes < MIN_TEMPORAL_INTERVAL_MINUTES
@@ -284,7 +297,7 @@ pub fn point_exposure_in_window(
         request.observer.lat,
         When::Timestamp(now),
     )?;
-    let now_visibility = visibility_sample_only(
+    let mut now_visibility = visibility_sample_only(
         &prepared,
         origin,
         ground_m,
@@ -293,7 +306,10 @@ pub fn point_exposure_in_window(
         svf_pair,
         terrain,
     )?;
-    collector.record_instant_all(now_visibility.limitations);
+    collector.record_instant_all(now_visibility.limitations.iter().cloned());
+    let mut full_now_limitations = prepared.limitations.clone();
+    full_now_limitations.extend(now_visibility.limitations);
+    now_visibility.limitations = full_now_limitations;
 
     let next_sun_transition = sunny_intervals.iter().map(|i| i.start).find(|&t| t > now);
     let next_shade_transition = sunny_intervals.iter().map(|i| i.end).find(|&t| t > now);
@@ -306,7 +322,7 @@ pub fn point_exposure_in_window(
         pv_yield_kwh_from_irradiation_wh(global_irradiation_wh_per_m2, PvSpec::default())
             .map_err(Failure::malformed)?;
 
-    Ok(Exposure {
+    let exposure = Exposure {
         sunny_now: now_visibility.sunny,
         next_sun_transition,
         next_shade_transition,
@@ -329,7 +345,66 @@ pub fn point_exposure_in_window(
             end: request.end,
         }),
         limitations: collector.finish(sample_count),
-    })
+    };
+
+    Ok((now_visibility, exposure))
+}
+
+/// Fast interactive time-slider update within an already-evaluated solar-day window:
+/// evaluates instantaneous [`PointVisibility`] at `now_ms` against `prepared` and updates
+/// `sunny_now`, `next_sun_transition`, and `next_shade_transition` on `base_exposure` without
+/// re-running the 288-sample daily integral or 324-ray SVF when phenology has not changed.
+pub fn update_exposure_instant(
+    scene: &Scene,
+    prepared: &PreparedScene,
+    base_exposure: &Exposure,
+    observer: &Observer,
+    now_ms: f64,
+    terrain: Option<&TerrainInput>,
+) -> OpenSunResult<(PointVisibility, Exposure)> {
+    validate_observer(observer)?;
+    if !now_ms.is_finite() {
+        return Err(Failure::malformed(format!(
+            "now must be finite UTC epoch milliseconds, got {now_ms}"
+        )));
+    }
+    let (origin, ground_m) = observer_position_and_ground(scene, observer, terrain)?;
+    let svf_pair = (
+        base_exposure.sky_view_factor,
+        base_exposure.surface_sky_view_factor,
+    );
+    let now_resolved = resolve_sun_at_coords(observer.lon, observer.lat, When::Timestamp(now_ms))?;
+    let mut vis = visibility_sample_only(
+        prepared,
+        origin,
+        ground_m,
+        observer,
+        now_resolved,
+        svf_pair,
+        terrain,
+    )?;
+    let mut full_lims = prepared.limitations.clone();
+    full_lims.extend(vis.limitations.iter().cloned());
+
+    let mut updated = base_exposure.clone();
+    updated.sunny_now = vis.sunny;
+    updated.next_sun_transition = updated
+        .sunny_intervals
+        .iter()
+        .map(|i| i.start)
+        .find(|&t| t > now_ms);
+    updated.next_shade_transition = updated
+        .sunny_intervals
+        .iter()
+        .map(|i| i.end)
+        .find(|&t| t > now_ms);
+    for lim in &vis.limitations {
+        if !updated.limitations.contains(lim) {
+            updated.limitations.push(lim.clone());
+        }
+    }
+    vis.limitations = full_lims;
+    Ok((vis, updated))
 }
 
 #[cfg(test)]

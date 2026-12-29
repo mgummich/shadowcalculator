@@ -1,5 +1,6 @@
 //! Scene reduction to ENU geometry prisms, shared vertical datum resolution, and deciduous phenology.
 
+use crate::bvh::SceneAccel;
 use opensun_data_model::{
     Failure, Footprint, Geometry, OpenSunResult, PhenologyWindow, Position, Scene, TerrainModel,
     extract_roof_outer_rings_positions,
@@ -13,6 +14,7 @@ pub use opensun_solar::utc_day_of_year;
 use opensun_solar::{SurfaceOrientation, surface_normal_enu};
 use opensun_terrain::{ElevationGrid, sample_elevation};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 /// DEM grid plus optional horizon-march sampling parameters.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -83,13 +85,32 @@ pub struct PreparedObstacle {
 }
 
 /// Deterministically ordered scene prisms ready for ray casting or planar projection.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedScene {
     pub buildings: Vec<PreparedObstacle>,
     pub vegetation: Vec<PreparedObstacle>,
     pub limitations: Vec<Failure>,
     pub has_terrain: bool,
+    #[serde(skip)]
+    accel: OnceLock<SceneAccel>,
+}
+
+impl PartialEq for PreparedScene {
+    fn eq(&self, other: &Self) -> bool {
+        self.buildings == other.buildings
+            && self.vegetation == other.vegetation
+            && self.limitations == other.limitations
+            && self.has_terrain == other.has_terrain
+    }
+}
+
+impl PreparedScene {
+    #[inline]
+    pub(crate) fn accel(&self) -> &SceneAccel {
+        self.accel
+            .get_or_init(|| SceneAccel::build(&self.buildings, &self.vegetation))
+    }
 }
 
 pub(crate) fn validate_observer(observer: &Observer) -> OpenSunResult<()> {
@@ -352,11 +373,15 @@ pub fn prepare_scene(
     vegetation.sort_by(|a, b| a.id.cmp(&b.id));
     limitations.sort_by(|a, b| a.detail().cmp(b.detail()));
 
+    let accel = OnceLock::new();
+    let _ = accel.set(SceneAccel::build(&buildings, &vegetation));
+
     Ok(PreparedScene {
         buildings,
         vegetation,
         limitations,
         has_terrain: terrain.is_some(),
+        accel,
     })
 }
 

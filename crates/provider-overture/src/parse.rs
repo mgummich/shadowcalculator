@@ -4,7 +4,8 @@
 use opensun_data_model::{
     BuildingCandidate, CrossRef, DataQualityIssue, DataQualityLevel, DataQualityResult,
     DataSourceRef, Failure, HeightMethod, HeightResult, OpenSunResult, RoofResult, RoofShape,
-    parse_footprint_value, parse_roof_shape_tag,
+    json_finite_f64, json_non_blank_str, json_value_display, parse_footprint_value,
+    parse_roof_shape_tag,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -33,26 +34,6 @@ pub struct OvertureParseResult {
     pub candidates: Vec<BuildingCandidate>,
     /// One entry per rejected record. Never aborts the batch.
     pub failures: Vec<Failure>,
-}
-
-fn finite_num(v: Option<&Value>) -> Option<f64> {
-    v?.as_f64().filter(|n| n.is_finite())
-}
-
-fn non_blank_str(v: Option<&Value>) -> Option<String> {
-    let s = v?.as_str()?.trim();
-    if s.is_empty() {
-        None
-    } else {
-        Some(s.to_string())
-    }
-}
-
-fn value_display(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
 }
 
 fn extract_records(input: &Value) -> Result<&[Value], &'static str> {
@@ -93,8 +74,8 @@ fn normalize_record(raw: &Value) -> Result<NormalizedRecord<'_>, &'static str> {
         attrs.insert(k.clone(), v.clone());
     }
 
-    let id = non_blank_str(obj.get("id"))
-        .or_else(|| nested_props.and_then(|p| non_blank_str(p.get("id"))));
+    let id = json_non_blank_str(obj.get("id"))
+        .or_else(|| nested_props.and_then(|p| json_non_blank_str(p.get("id"))));
     let geometry = obj.get("geometry").unwrap_or(&Value::Null);
 
     Ok(NormalizedRecord {
@@ -144,7 +125,7 @@ fn cross_refs_from(attrs: &Map<String, Value>) -> Vec<CrossRef> {
         if s.get("dataset").and_then(Value::as_str) != Some("OpenStreetMap") {
             continue;
         }
-        let Some(record_id) = non_blank_str(s.get("record_id")) else {
+        let Some(record_id) = json_non_blank_str(s.get("record_id")) else {
             continue;
         };
         if let Some(source_id) = normalise_osm_record_id(&record_id) {
@@ -158,12 +139,12 @@ fn cross_refs_from(attrs: &Map<String, Value>) -> Vec<CrossRef> {
 }
 
 fn data_source_ref(id: &str, attrs: &Map<String, Value>) -> DataSourceRef {
-    let dataset = non_blank_str(attrs.get("theme")).unwrap_or_else(|| "buildings".to_string());
-    let version = non_blank_str(attrs.get("version")).or_else(|| {
+    let dataset = json_non_blank_str(attrs.get("theme")).unwrap_or_else(|| "buildings".to_string());
+    let version = json_non_blank_str(attrs.get("version")).or_else(|| {
         attrs
             .get("update_time")
             .filter(|v| !v.is_null())
-            .map(value_display)
+            .map(json_value_display)
     });
     DataSourceRef {
         provider: PROVIDER.to_string(),
@@ -181,7 +162,7 @@ struct ResolvedHeight {
 }
 
 fn resolve_height(attrs: &Map<String, Value>, floor_height_metres: f64) -> Option<ResolvedHeight> {
-    if let Some(height) = finite_num(attrs.get("height")) {
+    if let Some(height) = json_finite_f64(attrs.get("height")) {
         return Some(ResolvedHeight {
             value: height,
             method: HeightMethod::ExplicitTag,
@@ -190,7 +171,7 @@ fn resolve_height(attrs: &Map<String, Value>, floor_height_metres: f64) -> Optio
         });
     }
 
-    if let Some(num_floors) = finite_num(attrs.get("num_floors")) {
+    if let Some(num_floors) = json_finite_f64(attrs.get("num_floors")) {
         return Some(ResolvedHeight {
             value: num_floors * floor_height_metres,
             method: HeightMethod::Levels,
@@ -209,8 +190,8 @@ fn resolve_roof(
     height: Option<f64>,
     source: &DataSourceRef,
 ) -> Option<RoofResult> {
-    let raw_shape = non_blank_str(attrs.get("roof_shape"));
-    let roof_height = finite_num(attrs.get("roof_height"));
+    let raw_shape = json_non_blank_str(attrs.get("roof_shape"));
+    let roof_height = json_finite_f64(attrs.get("roof_height"));
     let ridge_height = match (roof_height, height) {
         (Some(rh), Some(h)) if rh >= h => Some(rh),
         _ => None,
@@ -274,7 +255,7 @@ fn parse_record(
         return Err(Failure::malformed_with_source(
             format!(
                 "theme \"{}\" is not the buildings theme",
-                value_display(theme)
+                json_value_display(theme)
             ),
             &id,
         ));
@@ -284,7 +265,7 @@ fn parse_record(
         && btype.as_str() != Some("building")
     {
         return Err(Failure::malformed_with_source(
-            format!("type \"{}\" is not a building", value_display(btype)),
+            format!("type \"{}\" is not a building", json_value_display(btype)),
             &id,
         ));
     }
@@ -292,7 +273,7 @@ fn parse_record(
     let footprint = parse_footprint_value(normalized.geometry, &format!("{id}.geometry"))
         .map_err(|f| Failure::malformed_with_source(f.detail(), &id))?;
 
-    let base_height = finite_num(normalized.attrs.get("min_height")).unwrap_or(0.0);
+    let base_height = json_finite_f64(normalized.attrs.get("min_height")).unwrap_or(0.0);
     let resolved = resolve_height(&normalized.attrs, options.floor_height_metres);
 
     if let Some(ref h) = resolved

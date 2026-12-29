@@ -2,6 +2,7 @@
 //! 3D LoD2 roofs, hemispherical SVF, deciduous phenology, Hay-Davies GTI, PVWatts yield, daily/annual & 2D grid exposure.
 
 pub mod annual;
+mod bvh;
 pub mod exposure;
 pub mod grid;
 pub mod scene;
@@ -13,7 +14,10 @@ pub use annual::{
     AnnualExposure, AnnualExposureRequest, AnnualSamplingMode, CardinalDaySummary, CardinalDays,
     MonthlyExposureSummary, annual_exposure,
 };
-pub use exposure::{Exposure, ExposureRequest, Interval, point_exposure, point_exposure_in_window};
+pub use exposure::{
+    Exposure, ExposureRequest, Interval, point_exposure, point_exposure_in_window,
+    point_visibility_and_exposure_in_window, update_exposure_instant,
+};
 pub use grid::{
     MAX_SPATIAL_GRID_CELLS, SpatialGridBBox, SpatialGridCell, SpatialGridRequest,
     SpatialGridResult, spatial_exposure_grid,
@@ -25,7 +29,7 @@ pub use scene::{
 };
 pub use shadows::{
     ObstacleShadow, ProjectedShadowsOptions, SceneShadows, projected_shadows,
-    projected_shadows_with_options,
+    projected_shadows_from_prepared, projected_shadows_with_options,
 };
 pub use svf::{SkyViewOptions, SkyViewResult, sky_view_factor};
 pub use visibility::{

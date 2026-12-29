@@ -1,6 +1,6 @@
 //! Curvature- and refraction-aware deterministic terrain horizon marching.
 
-use crate::grid::{ElevationGrid, sample_elevation};
+use crate::grid::{ElevationGrid, TileSampler};
 use opensun_data_model::{Failure, OpenSunResult};
 use opensun_geometry::{LonLatDeg, Vec2, enu_to_lon_lat};
 use serde::{Deserialize, Serialize};
@@ -138,7 +138,14 @@ pub fn march_terrain_horizon(
         )));
     }
 
-    let ground = sample_elevation(grid, options.lon, options.lat)?;
+    if grid.tile_size == 0 {
+        return Err(Failure::malformed("grid tileSize must be > 0"));
+    }
+    if !options.lon.is_finite() || !options.lat.is_finite() {
+        return Err(Failure::malformed("sample coordinates must be finite"));
+    }
+    let mut sampler = TileSampler::new(grid)?;
+    let ground = sampler.sample(options.lon, options.lat)?;
     let eye = ground + options.height_above_ground;
 
     let origin = LonLatDeg {
@@ -163,7 +170,7 @@ pub fn march_terrain_horizon(
                 n: cos_az * d,
             },
         );
-        match sample_elevation(grid, p.lon, p.lat) {
+        match sampler.sample(p.lon, p.lat) {
             Ok(h) => {
                 sample_count += 1;
                 let drop = if apply_curvature {

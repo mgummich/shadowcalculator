@@ -362,6 +362,11 @@ fn ray_vs_prism_hit(
         base_u,
         roof_u,
     } = prism;
+    if (dir[2] >= 0.0 && origin[2] > roof_u + EPS_LEN)
+        || (dir[2] <= 0.0 && origin[2] < base_u - EPS_LEN)
+    {
+        return false;
+    }
     let o2 = [origin[0], origin[1]];
     let d2 = [dir[0], dir[1]];
 
@@ -426,6 +431,13 @@ fn ray_vs_triangle_hit(
     let a = [va[0], va[1], va[2]];
     let b = [vb[0], vb[1], vb[2]];
     let c = [vc[0], vc[1], vc[2]];
+    let max_z = a[2].max(b[2].max(c[2]));
+    let min_z = a[2].min(b[2].min(c[2]));
+    if (dir[2] >= 0.0 && origin[2] > max_z + EPS_LEN)
+        || (dir[2] <= 0.0 && origin[2] < min_z - EPS_LEN)
+    {
+        return false;
+    }
 
     let e1 = sub3(b, a);
     let e2 = sub3(c, a);

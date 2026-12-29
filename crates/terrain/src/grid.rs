@@ -10,6 +10,7 @@ use crate::tile::lon_lat_to_tile_fraction;
 use opensun_data_model::{Failure, OpenSunResult};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::io::Write;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,6 +27,149 @@ pub fn tile_key(x: i64, y: i64) -> String {
     format!("{x}/{y}")
 }
 
+#[inline]
+fn lookup_tile_no_alloc(
+    tiles: &BTreeMap<String, DemTile>,
+    tile_x: i64,
+    tile_y: i64,
+) -> Option<&DemTile> {
+    let mut buf = [0_u8; 48];
+    let len = {
+        let mut cursor = &mut buf[..];
+        write!(cursor, "{tile_x}/{tile_y}").ok()?;
+        48 - cursor.len()
+    };
+    let key = std::str::from_utf8(&buf[..len]).ok()?;
+    tiles.get(key)
+}
+
+/// Reusable bilinear elevation sampler that validates grid dimensions once and caches the most
+/// recently accessed validated [`DemTile`], eliminating per-pixel heap allocations and repeated
+/// `BTreeMap` string binary searches during horizon marches.
+pub(crate) struct TileSampler<'a> {
+    grid: &'a ElevationGrid,
+    size: i64,
+    size_f64: f64,
+    size_usize: usize,
+    expected_len: usize,
+    world_pixels: i64,
+    last_tile: Option<(i64, i64, &'a DemTile)>,
+}
+
+impl<'a> TileSampler<'a> {
+    pub(crate) fn new(grid: &'a ElevationGrid) -> OpenSunResult<Self> {
+        if grid.tile_size == 0 {
+            return Err(Failure::malformed("grid tileSize must be > 0"));
+        }
+        let Some(tiles_per_axis) = 1_i64.checked_shl(grid.zoom) else {
+            return Err(Failure::malformed(format!(
+                "grid zoom {} is out of range",
+                grid.zoom
+            )));
+        };
+        let size = i64::from(grid.tile_size);
+        let Some(world_pixels) = tiles_per_axis.checked_mul(size) else {
+            return Err(Failure::malformed(format!(
+                "grid dimensions overflow at zoom {}",
+                grid.zoom
+            )));
+        };
+        let size_usize = grid.tile_size as usize;
+        let Some(expected_len) = size_usize.checked_mul(size_usize) else {
+            return Err(Failure::malformed("grid tile pixel count overflowed usize"));
+        };
+        Ok(Self {
+            grid,
+            size,
+            size_f64: f64::from(grid.tile_size),
+            size_usize,
+            expected_len,
+            world_pixels,
+            last_tile: None,
+        })
+    }
+
+    #[inline]
+    pub(crate) fn sample(&mut self, lon_deg: f64, lat_deg: f64) -> OpenSunResult<f64> {
+        if !lon_deg.is_finite() || !lat_deg.is_finite() {
+            return Err(Failure::malformed("sample coordinates must be finite"));
+        }
+        let f = lon_lat_to_tile_fraction(lon_deg, lat_deg, self.grid.zoom);
+        // Global pixel coordinates shifted by half a pixel: sample values live at
+        // pixel centres, so pixel i has centre coordinate i.
+        let gx = f.x * self.size_f64 - 0.5;
+        let gy = f.y * self.size_f64 - 0.5;
+        let x0_f = gx.floor();
+        let y0_f = gy.floor();
+        let tx = gx - x0_f;
+        let ty = gy - y0_f;
+        let x0 = x0_f as i64;
+        let y0 = y0_f as i64;
+
+        let mut acc = 0.0;
+        for dy in 0..=1_i64 {
+            let wy_weight = if dy == 0 { 1.0 - ty } else { ty };
+            if wy_weight == 0.0 {
+                continue;
+            }
+            for dx in 0..=1_i64 {
+                let wx_weight = if dx == 0 { 1.0 - tx } else { tx };
+                let w = wx_weight * wy_weight;
+                // Zero weight contributes nothing, so a missing tile there is not a hole.
+                if w == 0.0 {
+                    continue;
+                }
+                let h = self.pixel_at(x0 + dx, y0 + dy)?;
+                acc += w * h;
+            }
+        }
+        Ok(acc)
+    }
+
+    #[inline]
+    fn pixel_at(&mut self, gx: i64, gy: i64) -> OpenSunResult<f64> {
+        let wx = gx.rem_euclid(self.world_pixels);
+        if gy < 0 || gy >= self.world_pixels {
+            return Err(Failure::limitation(format!(
+                "latitude outside the Web Mercator map at zoom {}",
+                self.grid.zoom
+            )));
+        }
+        let tile_x = wx.div_euclid(self.size);
+        let tile_y = gy.div_euclid(self.size);
+        let tile = match self.last_tile {
+            Some((cx, cy, cached)) if cx == tile_x && cy == tile_y => cached,
+            _ => {
+                let Some(found) = lookup_tile_no_alloc(&self.grid.tiles, tile_x, tile_y) else {
+                    return Err(Failure::limitation(format!(
+                        "DEM hole: tile {}/{tile_x}/{tile_y} is missing",
+                        self.grid.zoom
+                    )));
+                };
+                if found.width != self.grid.tile_size || found.height != self.grid.tile_size {
+                    return Err(Failure::malformed(format!(
+                        "tile {}/{tile_x}/{tile_y} is {}x{}, grid tileSize is {}",
+                        self.grid.zoom, found.width, found.height, self.grid.tile_size
+                    )));
+                }
+                if found.heights.len() != self.expected_len {
+                    return Err(Failure::malformed(format!(
+                        "tile {}/{tile_x}/{tile_y} heights length {} != {}",
+                        self.grid.zoom,
+                        found.heights.len(),
+                        self.expected_len
+                    )));
+                }
+                self.last_tile = Some((tile_x, tile_y, found));
+                found
+            }
+        };
+        let px = (wx - tile_x * self.size) as usize;
+        let py = (gy - tile_y * self.size) as usize;
+        Ok(f64::from(tile.heights[py * self.size_usize + px]))
+    }
+}
+
 /// Bilinear elevation in metres at a WGS84 lon/lat (degrees).
 pub fn sample_elevation(grid: &ElevationGrid, lon_deg: f64, lat_deg: f64) -> OpenSunResult<f64> {
     if grid.tile_size == 0 {
@@ -34,85 +178,7 @@ pub fn sample_elevation(grid: &ElevationGrid, lon_deg: f64, lat_deg: f64) -> Ope
     if !lon_deg.is_finite() || !lat_deg.is_finite() {
         return Err(Failure::malformed("sample coordinates must be finite"));
     }
-    let Some(tiles_per_axis) = 1_i64.checked_shl(grid.zoom) else {
-        return Err(Failure::malformed(format!(
-            "grid zoom {} is out of range",
-            grid.zoom
-        )));
-    };
-    let size = i64::from(grid.tile_size);
-    let Some(world_pixels) = tiles_per_axis.checked_mul(size) else {
-        return Err(Failure::malformed(format!(
-            "grid dimensions overflow at zoom {}",
-            grid.zoom
-        )));
-    };
-
-    let f = lon_lat_to_tile_fraction(lon_deg, lat_deg, grid.zoom);
-    // Global pixel coordinates shifted by half a pixel: sample values live at
-    // pixel centres, so pixel i has centre coordinate i.
-    let gx = f.x * f64::from(grid.tile_size) - 0.5;
-    let gy = f.y * f64::from(grid.tile_size) - 0.5;
-    let x0_f = gx.floor();
-    let y0_f = gy.floor();
-    let tx = gx - x0_f;
-    let ty = gy - y0_f;
-    let x0 = x0_f as i64;
-    let y0 = y0_f as i64;
-
-    let mut acc = 0.0;
-    for dy in 0..=1_i64 {
-        for dx in 0..=1_i64 {
-            let wx_weight = if dx == 0 { 1.0 - tx } else { tx };
-            let wy_weight = if dy == 0 { 1.0 - ty } else { ty };
-            let w = wx_weight * wy_weight;
-            // Zero weight contributes nothing, so a missing tile there is not a hole.
-            if w == 0.0 {
-                continue;
-            }
-            let h = pixel_at(grid, x0 + dx, y0 + dy, world_pixels)?;
-            acc += w * h;
-        }
-    }
-    Ok(acc)
-}
-
-/// Elevation at one global pixel. `x` wraps around the world; `y` outside the map is a hole.
-fn pixel_at(grid: &ElevationGrid, gx: i64, gy: i64, world_pixels: i64) -> OpenSunResult<f64> {
-    let size = i64::from(grid.tile_size);
-    let wx = gx.rem_euclid(world_pixels);
-    if gy < 0 || gy >= world_pixels {
-        return Err(Failure::limitation(format!(
-            "latitude outside the Web Mercator map at zoom {}",
-            grid.zoom
-        )));
-    }
-    let tile_x = wx.div_euclid(size);
-    let tile_y = gy.div_euclid(size);
-    let Some(tile) = grid.tiles.get(&tile_key(tile_x, tile_y)) else {
-        return Err(Failure::limitation(format!(
-            "DEM hole: tile {}/{tile_x}/{tile_y} is missing",
-            grid.zoom
-        )));
-    };
-    if tile.width != grid.tile_size || tile.height != grid.tile_size {
-        return Err(Failure::malformed(format!(
-            "tile {}/{tile_x}/{tile_y} is {}x{}, grid tileSize is {}",
-            grid.zoom, tile.width, tile.height, grid.tile_size
-        )));
-    }
-    let size_usize = grid.tile_size as usize;
-    let expected_len = size_usize * size_usize;
-    if tile.heights.len() != expected_len {
-        return Err(Failure::malformed(format!(
-            "tile {}/{tile_x}/{tile_y} heights length {} != {expected_len}",
-            grid.zoom,
-            tile.heights.len()
-        )));
-    }
-    let px = (wx - tile_x * size) as usize;
-    let py = (gy - tile_y * size) as usize;
-    Ok(f64::from(tile.heights[py * size_usize + px]))
+    TileSampler::new(grid)?.sample(lon_deg, lat_deg)
 }
 
 #[cfg(test)]
