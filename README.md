@@ -50,9 +50,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Key Features
 
-- **Reference-Grade Solar & Irradiance Physics**: NREL SPA (`<= 0.0005°` vs `pvlib` across `629` cases), Ineichen-Perez clear-sky `DNI`/`GHI`/`DHI`, Hay-Davies (1980) anisotropic `GTI`, hemispherical `SVF`, and NREL PVWatts v5 `kWh/kWp` yield.
-- **Surveyed 3D LoD2 Roofs, UTM/ETRS89 CRS & DEM-Draped Shadows**: 6th-order Krüger Transverse Mercator CityJSON reprojection (`< 0.1 mm`), Möller–Trumbore pitched-roof + gable-curtain ray/shadow casting, sloped-DEM shadow draping, and seasonal deciduous canopy phenology.
-- **Parity-Gated WebGPU Spatial Heatmaps**: W3C WebGPU WGSL compute shader (`opensun-shadow-gpu`) verified on every run against the authoritative `f64` Rust CPU engine (`validate_gpu_parity`) with automatic CPU fallback.
+- **Reference-Grade Solar, Climate & Irradiance Physics**: NREL SPA (`<= 0.0005°` vs `pvlib` across `629` cases), Ineichen-Perez clear-sky `DNI`/`GHI`/`DHI`, EU JRC PVGIS / TMY monthly weather calibration, Hay-Davies (1980) anisotropic `GTI`, hemispherical `SVF`, topocentric sun-path solstice arcs, and NREL PVWatts v5 `kWh/kWp` yield.
+- **3D LoD2 Roof & Facade Solar Studio + Digital Twin Sandbox**: 6th-order Krüger UTM/ETRS89 CityJSON reprojection (`< 0.1 mm`), WebGL 3D roof/wall solar potential heatmaps, interactive height/demolition/new-building/tree sandbox, Wavefront `.obj` 3D massing import, and Canopy Height Model (`CHM`) derived tree cover.
+- **Street 3D Basemap, Terrain Relief & Parity-Gated WebGPU**: Switchable MapLibre / OpenFreeMap Street 3D basemap, 3D Terrarium relief mesh, viewport auto-streaming (`zoom >= 15`), address geocoding, and W3C WebGPU WGSL spatial heatmaps parity-checked against `f64` Rust CPU (`validate_gpu_parity`).
 - **Honest Geodata Provenance**: Multi-provider conflation (CityJSON + Overture + OpenStreetMap + Terrarium DEM) tracks separate footprint, height, and roof confidence tiers without ever upgrading inferred heights to surveyed truth.
 - **Zero-`unsafe` Pure-Rust Stack**: `unsafe_code = "forbid"` across all workspace crates, `~1.45 MiB` static WASM bundle, and dynamic ODbL/Terrarium/CityJSON legal attribution.
 

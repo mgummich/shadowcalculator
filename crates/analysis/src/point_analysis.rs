@@ -7,10 +7,10 @@ use crate::scene_load::{LoadedScene, SourceInfo};
 use opensun_data_model::{Failure, OpenSunResult};
 use opensun_shadow_cpu::{
     AnnualExposure, AnnualExposureRequest, AnnualSamplingMode, Exposure, ExposureRequest, Interval,
-    Observer, PointVisibility, PreparedScene, annual_exposure_with_prepared,
+    Observer, PointVisibility, PreparedScene, annual_exposure_with_climate,
     point_visibility_and_exposure_with_prepared,
 };
-use opensun_solar::SurfaceOrientation;
+use opensun_solar::{MonthlyClimateProfile, SurfaceOrientation};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -177,6 +177,17 @@ pub fn analyze_annual_with_prepared(
     prepared: Option<&PreparedScene>,
     clock: &dyn Clock,
 ) -> OpenSunResult<AnnualAnalysis> {
+    analyze_annual_with_climate(r, prepared, None, clock)
+}
+
+/// Stateless annual exposure analysis with optional [`PreparedScene`] reuse and optional
+/// empirical [`MonthlyClimateProfile`] (EU JRC PVGIS / TMY) weather scaling.
+pub fn analyze_annual_with_climate(
+    r: &AnnualAnalysisRequest<'_>,
+    prepared: Option<&PreparedScene>,
+    climate: Option<&MonthlyClimateProfile>,
+    clock: &dyn Clock,
+) -> OpenSunResult<AnnualAnalysis> {
     if !r.lon.is_finite() || !(-180.0..=180.0).contains(&r.lon) {
         return Err(Failure::malformed(format!("lon out of range: {}", r.lon)));
     }
@@ -202,8 +213,13 @@ pub fn analyze_annual_with_prepared(
         mode: r.mode.unwrap_or(AnnualSamplingMode::MonthlyRepresentative),
     };
     let t0 = clock.now_ms();
-    let annual =
-        annual_exposure_with_prepared(&r.loaded.scene, prepared, &req, r.loaded.terrain.as_ref())?;
+    let annual = annual_exposure_with_climate(
+        &r.loaded.scene,
+        prepared,
+        &req,
+        climate,
+        r.loaded.terrain.as_ref(),
+    )?;
     let elapsed_ms = (clock.now_ms() - t0).max(0.0);
 
     Ok(AnnualAnalysis {

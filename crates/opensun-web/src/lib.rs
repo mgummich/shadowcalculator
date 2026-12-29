@@ -4,9 +4,13 @@
 pub mod app;
 pub mod attribution;
 pub mod bridge;
+pub mod catalog;
 pub mod diagnostics;
+pub mod geocoder;
 pub mod map_geojson;
 pub mod params;
+pub mod sun_path_geojson;
+pub mod surface_meshes;
 pub mod verify_scenes;
 
 #[cfg(target_arch = "wasm32")]

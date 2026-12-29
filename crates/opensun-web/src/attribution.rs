@@ -41,14 +41,30 @@ impl Credit {
 /// Build the exact attribution credits for all currently loaded sources.
 /// Failed or absent sources contributed no data and are omitted here (reported as failures/status instead).
 pub fn build_attribution(sources: &[SourceInfo]) -> Vec<Credit> {
-    let mut credits = vec![
-        Credit::new("MapLibre demo tiles", "https://maplibre.org/"),
-        Credit::new(
-            "Natural Earth (public domain)",
-            "https://www.naturalearthdata.com/",
-        ),
-        Credit::new("Licences", "licenses/maplibre-gl-LICENSE.txt"),
-    ];
+    build_attribution_with_basemap(sources, false)
+}
+
+/// Build attribution credits including optional OpenFreeMap Street vector basemap and CHM canopy credits.
+pub fn build_attribution_with_basemap(
+    sources: &[SourceInfo],
+    street_basemap_active: bool,
+) -> Vec<Credit> {
+    let mut credits = if street_basemap_active {
+        vec![
+            Credit::new("MapLibre", "https://maplibre.org/"),
+            Credit::new("OpenFreeMap (OpenMapTiles)", "https://openfreemap.org/"),
+            Credit::new("Licences", "licenses/maplibre-gl-LICENSE.txt"),
+        ]
+    } else {
+        vec![
+            Credit::new("MapLibre demo tiles", "https://maplibre.org/"),
+            Credit::new(
+                "Natural Earth (public domain)",
+                "https://www.naturalearthdata.com/",
+            ),
+            Credit::new("Licences", "licenses/maplibre-gl-LICENSE.txt"),
+        ]
+    };
 
     let is_loaded_buildings = |pred: &dyn Fn(&SourceInfo) -> bool| -> bool {
         sources
@@ -59,9 +75,10 @@ pub fn build_attribution(sources: &[SourceInfo]) -> Vec<Credit> {
     let overture_loaded = is_loaded_buildings(&|s| {
         s.provider_id.as_deref() == Some("overture") || s.label.contains("Overture")
     });
-    let osm_loaded = is_loaded_buildings(&|s| {
-        s.provider_id.as_deref() == Some("osm") || s.label.contains("OpenStreetMap")
-    });
+    let osm_loaded = street_basemap_active
+        || is_loaded_buildings(&|s| {
+            s.provider_id.as_deref() == Some("osm") || s.label.contains("OpenStreetMap")
+        });
 
     if overture_loaded {
         credits.push(Credit::new(
@@ -79,6 +96,12 @@ pub fn build_attribution(sources: &[SourceInfo]) -> Vec<Credit> {
             && (s.provider_id.as_deref() == Some("cityjson") || s.label.contains("CityJSON"))
         {
             credits.push(Credit::new(s.licence.clone(), CITYJSON_SPECS_HREF));
+        }
+        if s.kind == SourceKind::Buildings
+            && s.status == SourceStatus::Loaded
+            && s.provider_id.as_deref() == Some("canopy-chm")
+        {
+            credits.push(Credit::new(s.licence.clone(), &s.url));
         }
     }
 

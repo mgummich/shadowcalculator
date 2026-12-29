@@ -13,7 +13,7 @@ use crate::visibility::{
 use opensun_data_model::{Failure, OpenSunResult, Scene};
 use opensun_solar::{
     DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, MAX_TEMPORAL_SAMPLES, MIN_TEMPORAL_INTERVAL_MINUTES,
-    PvSpec, pv_yield_kwh_from_irradiation_wh,
+    MonthlyClimateProfile, PvSpec, pv_yield_kwh_from_irradiation_wh,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -111,6 +111,7 @@ fn format_date_utc(year: i32, month: u8, day: u8) -> String {
 struct SolarDayContext<'a> {
     sample: SampleContext<'a>,
     interval_minutes: f64,
+    climate: Option<&'a MonthlyClimateProfile>,
 }
 
 fn evaluate_solar_day(
@@ -121,6 +122,14 @@ fn evaluate_solar_day(
     total_samples: &mut usize,
 ) -> OpenSunResult<DayMetrics> {
     let (year, month, day) = date;
+    let climate_factors = match ctx.climate {
+        Some(profile) => Some(
+            profile
+                .factors_for_month(month)
+                .map_err(Failure::malformed)?,
+        ),
+        None => None,
+    };
     let utc_midnight = (days_from_civil(year, month, day) as f64) * DAY_MS;
     let noon_utc = utc_midnight + HALF_DAY_MS - (ctx.sample.observer.lon / 15.0) * HOUR_MS;
     let start = noon_utc - HALF_DAY_MS;
@@ -175,10 +184,18 @@ fn evaluate_solar_day(
         if v.sunny {
             sunny_samples += 1;
         }
-        sum_irradiance_wm2 += v.direct_irradiance_wm2;
-        sum_gti_wm2 += v.gti_wm2;
-        peak_direct_irradiance_wm2 = peak_direct_irradiance_wm2.max(v.direct_irradiance_wm2);
-        peak_gti_wm2 = peak_gti_wm2.max(v.gti_wm2);
+        let (direct_wm2, gti_wm2) = match climate_factors {
+            Some((beam_scale, diffuse_scale)) => {
+                let scaled_direct = v.direct_irradiance_wm2 * beam_scale;
+                let non_direct = (v.gti_wm2 - v.direct_irradiance_wm2).max(0.0);
+                (scaled_direct, scaled_direct + non_direct * diffuse_scale)
+            }
+            None => (v.direct_irradiance_wm2, v.gti_wm2),
+        };
+        sum_irradiance_wm2 += direct_wm2;
+        sum_gti_wm2 += gti_wm2;
+        peak_direct_irradiance_wm2 = peak_direct_irradiance_wm2.max(direct_wm2);
+        peak_gti_wm2 = peak_gti_wm2.max(gti_wm2);
     }
 
     Ok(DayMetrics {
@@ -217,7 +234,22 @@ pub fn annual_exposure_with_prepared(
     request: &AnnualExposureRequest,
     terrain: Option<&TerrainInput>,
 ) -> OpenSunResult<AnnualExposure> {
+    annual_exposure_with_climate(scene, prepared, request, None, terrain)
+}
+
+/// Evaluate annual exposure with optional [`PreparedScene`] reuse and optional monthly
+/// [`MonthlyClimateProfile`] (TMY / PVGIS) empirical cloud/weather scaling.
+pub fn annual_exposure_with_climate(
+    scene: &Scene,
+    prepared: Option<&PreparedScene>,
+    request: &AnnualExposureRequest,
+    climate: Option<&MonthlyClimateProfile>,
+    terrain: Option<&TerrainInput>,
+) -> OpenSunResult<AnnualExposure> {
     validate_observer(&request.observer)?;
+    if let Some(profile) = climate {
+        profile.validate().map_err(Failure::malformed)?;
+    }
     if !(-2000..=6000).contains(&request.year) {
         return Err(Failure::malformed(format!(
             "year must be in [-2000, 6000], got {}",
@@ -251,6 +283,7 @@ pub fn annual_exposure_with_prepared(
             terrain,
         },
         interval_minutes: request.interval_minutes,
+        climate,
     };
 
     let mut svf_cache: BTreeMap<Vec<bool>, (f64, f64)> = BTreeMap::new();
@@ -375,9 +408,16 @@ pub fn annual_exposure_with_prepared(
         .observer
         .linke_turbidity
         .unwrap_or(DEFAULT_LINKE_TURBIDITY);
-    collector.record(Failure::limitation(format!(
-        "clear-sky direct and Hay-Davies diffuse/reflected GTI use Ineichen-Perez (2002) with Linke turbidity T_L = {tl:.1} and ground albedo {DEFAULT_ALBEDO:.2}; cloud cover and weather attenuation are not modelled"
-    )));
+    if let Some(profile) = climate {
+        collector.record(Failure::limitation(format!(
+            "monthly beam and diffuse clear-sky GTI (Ineichen-Perez T_L = {tl:.1}, albedo {DEFAULT_ALBEDO:.2}) scaled by empirical TMY climate profile ({})",
+            profile.source
+        )));
+    } else {
+        collector.record(Failure::limitation(format!(
+            "clear-sky direct and Hay-Davies diffuse/reflected GTI use Ineichen-Perez (2002) with Linke turbidity T_L = {tl:.1} and ground albedo {DEFAULT_ALBEDO:.2}; cloud cover and weather attenuation are not modelled"
+        )));
+    }
 
     let annual_direct_sun_hours = months.iter().map(|m| m.total_direct_sun_hours).sum();
     let annual_direct_irradiation_kwh_per_m2 =

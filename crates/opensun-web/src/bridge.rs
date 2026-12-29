@@ -33,6 +33,11 @@ extern "C" {
     pub fn setSourceData(map: &JsValue, source_id: &str, geojson_json: &str);
     pub fn setQualityOverlayVisibility(map: &JsValue, visible: bool);
     pub fn setGridOverlayVisibility(map: &JsValue, visible: bool);
+    pub fn setSunPathOverlayVisibility(map: &JsValue, visible: bool);
+    pub fn setSurfaceSolarLabelsVisibility(map: &JsValue, visible: bool);
+    pub fn setSurface3dOverlay(map: &JsValue, visible: bool, vertices_f32: &js_sys::Float32Array);
+    pub fn setBasemapStyle(map: &JsValue, style_url: &str);
+    pub fn setTerrain3d(map: &JsValue, enabled: bool, pitch_deg: f64);
     pub async fn getShadowSourceData(map: &JsValue) -> JsValue;
     pub async fn getGridSourceData(map: &JsValue) -> JsValue;
     pub fn getCamera(map: &JsValue) -> JsValue;
