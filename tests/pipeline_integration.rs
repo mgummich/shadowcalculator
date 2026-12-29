@@ -177,9 +177,9 @@ fn facade_conflates_epsg25832_lod2_cityjson_with_overture_and_evaluates_3d_ridge
 #[test]
 fn bvh_serde_slider_fast_path_and_polar_antimeridian_bounds_preserve_exact_semantics() {
     use opensun::analysis::{
-        PointAnalysisRequest, PreparedScene, ProjectedShadowsOptions, analyze_point, prepare_scene,
-        projected_shadows_from_prepared, projected_shadows_with_options,
-        update_point_analysis_instant,
+        PointAnalysisRequest, PreparedScene, ProjectedShadowsOptions, analyze_point,
+        analyze_point_with_prepared, prepare_scene, projected_shadows_from_prepared,
+        projected_shadows_with_options,
     };
     use opensun::data_model::{BuildingObstacle, Footprint, Scene, Source};
     use opensun::shadow_cpu::{
@@ -284,8 +284,9 @@ fn bvh_serde_slider_fast_path_and_polar_antimeridian_bounds_preserve_exact_seman
     .unwrap();
     assert_eq!(deser_vis, direct_vis);
 
-    // Interactive slider fast-path (`update_point_analysis_instant` + `projected_shadows_from_prepared`)
-    // must match cold `analyze_point` + `projected_shadows_with_options` across the solar day.
+    // Stateless PreparedScene reuse (`analyze_point_with_prepared` + `projected_shadows_from_prepared`)
+    // must match cold `analyze_point` + `projected_shadows_with_options` across the solar day,
+    // including custom `linke_turbidity` and without leaking instant-only limitations across timestamps.
     let mut loaded = import_provider_json(
         r#"{"type":"FeatureCollection","features":[]}"#,
         origin,
@@ -297,35 +298,10 @@ fn bvh_serde_slider_fast_path_and_polar_antimeridian_bounds_preserve_exact_seman
     loaded.building_count = 2;
 
     let base_ts = 1_782_043_200_000.0; // 2026-06-21T12:00:00Z
-    let base_analysis = analyze_point(
-        &PointAnalysisRequest {
-            loaded: &loaded,
-            lon: origin.lon,
-            lat: origin.lat,
-            observer_height_metres: Some(1.6),
-            timestamp: base_ts,
-            interval_minutes: Some(15.0),
-            surface: None,
-            linke_turbidity: None,
-        },
-        &ZeroClock,
-    )
-    .unwrap();
-
-    for offset_hours in [-6.0, -3.0, -1.0, 0.0, 2.5, 5.5, 9.0] {
-        let ts = base_ts + offset_hours * 3_600_000.0;
-        let fast_pt = update_point_analysis_instant(
-            &base_analysis,
-            &loaded,
-            &prepared,
-            origin.lon,
-            origin.lat,
-            ts,
-            &ZeroClock,
-        )
-        .unwrap();
-        let cold_pt = analyze_point(
-            &PointAnalysisRequest {
+    for linke_turbidity in [None, Some(4.5)] {
+        for offset_hours in [-6.0, -3.0, -1.0, 0.0, 2.5, 5.5, 9.0] {
+            let ts = base_ts + offset_hours * 3_600_000.0;
+            let req = PointAnalysisRequest {
                 loaded: &loaded,
                 lon: origin.lon,
                 lat: origin.lat,
@@ -333,29 +309,66 @@ fn bvh_serde_slider_fast_path_and_polar_antimeridian_bounds_preserve_exact_seman
                 timestamp: ts,
                 interval_minutes: Some(15.0),
                 surface: None,
-                linke_turbidity: None,
-            },
-            &ZeroClock,
-        )
-        .unwrap();
-        assert_eq!(fast_pt.visibility, cold_pt.visibility);
-        assert_eq!(fast_pt.exposure, cold_pt.exposure);
+                linke_turbidity,
+            };
+            let fast_pt = analyze_point_with_prepared(&req, Some(&prepared), &ZeroClock).unwrap();
+            let cold_pt = analyze_point(&req, &ZeroClock).unwrap();
+            assert_eq!(fast_pt.visibility, cold_pt.visibility);
+            assert_eq!(fast_pt.exposure, cold_pt.exposure);
 
-        let fast_sh = projected_shadows_from_prepared(
-            loaded.scene.origin,
-            &prepared,
-            When::Timestamp(ts),
-            ProjectedShadowsOptions::default(),
-        )
-        .unwrap();
-        let cold_sh = projected_shadows_with_options(
-            &loaded.scene,
-            When::Timestamp(ts),
-            ProjectedShadowsOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(fast_sh, cold_sh);
+            let fast_sh = projected_shadows_from_prepared(
+                loaded.scene.origin,
+                &prepared,
+                When::Timestamp(ts),
+                ProjectedShadowsOptions::default(),
+            )
+            .unwrap();
+            let cold_sh = projected_shadows_with_options(
+                &loaded.scene,
+                When::Timestamp(ts),
+                ProjectedShadowsOptions::default(),
+            )
+            .unwrap();
+            assert_eq!(fast_sh, cold_sh);
+        }
     }
+
+    let clear_tl = analyze_point_with_prepared(
+        &PointAnalysisRequest {
+            loaded: &loaded,
+            lon: origin.lon,
+            lat: origin.lat,
+            observer_height_metres: Some(1.6),
+            timestamp: base_ts - 3.0 * 3_600_000.0,
+            interval_minutes: Some(15.0),
+            surface: None,
+            linke_turbidity: Some(2.0),
+        },
+        Some(&prepared),
+        &ZeroClock,
+    )
+    .unwrap();
+    let hazy_tl = analyze_point_with_prepared(
+        &PointAnalysisRequest {
+            loaded: &loaded,
+            lon: origin.lon,
+            lat: origin.lat,
+            observer_height_metres: Some(1.6),
+            timestamp: base_ts - 3.0 * 3_600_000.0,
+            interval_minutes: Some(15.0),
+            surface: None,
+            linke_turbidity: Some(5.0),
+        },
+        Some(&prepared),
+        &ZeroClock,
+    )
+    .unwrap();
+    assert!(
+        clear_tl.visibility.dni_wm2 > hazy_tl.visibility.dni_wm2
+            && clear_tl.exposure.global_irradiation_wh_per_m2
+                > hazy_tl.exposure.global_irradiation_wh_per_m2,
+        "custom linke_turbidity must affect both instantaneous DNI and daily GTI with PreparedScene"
+    );
 
     // Polar and antimeridian `bbox_around` coordinates stay within valid WGS84 grid bounds.
     for (lon, lat) in [(0.0, 90.0), (179.999, 48.1372), (-179.999, -33.8688)] {
@@ -723,13 +736,18 @@ fn bench_urban_workloads() {
             ProjectedShadowsOptions::default(),
         )
         .unwrap();
-        let upd = opensun::analysis::update_point_analysis_instant(
-            &pt,
-            &loaded,
-            &prepared_dem,
-            plaza_ll.lon,
-            plaza_ll.lat,
-            frame_ts,
+        let upd = opensun::analysis::analyze_point_with_prepared(
+            &PointAnalysisRequest {
+                loaded: &loaded,
+                lon: plaza_ll.lon,
+                lat: plaza_ll.lat,
+                observer_height_metres: Some(1.6),
+                timestamp: frame_ts,
+                interval_minutes: Some(5.0),
+                surface: Some(south_35),
+                linke_turbidity: None,
+            },
+            Some(&prepared_dem),
             &ZeroClock,
         )
         .unwrap();

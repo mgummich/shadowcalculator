@@ -7,10 +7,10 @@ use crate::scene::{
 };
 use crate::svf::{SkyViewOptions, sky_view_with_leaf_mask};
 use crate::visibility::{
-    When, observer_position_and_ground, resolve_sun_at_coords, visibility_sample_only,
+    SampleContext, When, observer_position_and_ground, resolve_sun_at_coords,
+    visibility_sample_only,
 };
 use opensun_data_model::{Failure, OpenSunResult, Scene};
-use opensun_geometry::Vec3;
 use opensun_solar::{
     DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, MAX_TEMPORAL_SAMPLES, MIN_TEMPORAL_INTERVAL_MINUTES,
     PvSpec, pv_yield_kwh_from_irradiation_wh,
@@ -109,11 +109,7 @@ fn format_date_utc(year: i32, month: u8, day: u8) -> String {
 }
 
 struct SolarDayContext<'a> {
-    prepared: &'a PreparedScene,
-    origin: Vec3,
-    ground_m: f64,
-    observer: &'a Observer,
-    terrain: Option<&'a TerrainInput>,
+    sample: SampleContext<'a>,
     interval_minutes: f64,
 }
 
@@ -126,12 +122,13 @@ fn evaluate_solar_day(
 ) -> OpenSunResult<DayMetrics> {
     let (year, month, day) = date;
     let utc_midnight = (days_from_civil(year, month, day) as f64) * DAY_MS;
-    let noon_utc = utc_midnight + HALF_DAY_MS - (ctx.observer.lon / 15.0) * HOUR_MS;
+    let noon_utc = utc_midnight + HALF_DAY_MS - (ctx.sample.observer.lon / 15.0) * HOUR_MS;
     let start = noon_utc - HALF_DAY_MS;
     let end = noon_utc + HALF_DAY_MS;
 
     let doy = utc_day_of_year(noon_utc);
     let leaf_mask: Vec<bool> = ctx
+        .sample
         .prepared
         .vegetation
         .iter()
@@ -141,12 +138,12 @@ fn evaluate_solar_day(
         cached
     } else {
         let pair = sky_view_with_leaf_mask(
-            ctx.prepared,
-            ctx.origin,
-            ctx.observer,
+            ctx.sample.prepared,
+            ctx.sample.origin,
+            ctx.sample.observer,
             &leaf_mask,
             SkyViewOptions::default(),
-            ctx.terrain,
+            ctx.sample.terrain,
         )?;
         svf_cache.insert(leaf_mask, pair);
         pair
@@ -168,17 +165,12 @@ fn evaluate_solar_day(
             break;
         }
         *total_samples += 1;
-        let resolved =
-            resolve_sun_at_coords(ctx.observer.lon, ctx.observer.lat, When::Timestamp(t))?;
-        let v = visibility_sample_only(
-            ctx.prepared,
-            ctx.origin,
-            ctx.ground_m,
-            ctx.observer,
-            resolved,
-            day_svf,
-            ctx.terrain,
+        let resolved = resolve_sun_at_coords(
+            ctx.sample.observer.lon,
+            ctx.sample.observer.lat,
+            When::Timestamp(t),
         )?;
+        let v = visibility_sample_only(&ctx.sample, resolved, day_svf, false)?;
         collector.record_all(v.limitations);
         if v.sunny {
             sunny_samples += 1;
@@ -215,6 +207,16 @@ pub fn annual_exposure(
     request: &AnnualExposureRequest,
     terrain: Option<&TerrainInput>,
 ) -> OpenSunResult<AnnualExposure> {
+    annual_exposure_with_prepared(scene, None, request, terrain)
+}
+
+/// Evaluate annual exposure, optionally reusing an already-prepared [`PreparedScene`].
+pub fn annual_exposure_with_prepared(
+    scene: &Scene,
+    prepared: Option<&PreparedScene>,
+    request: &AnnualExposureRequest,
+    terrain: Option<&TerrainInput>,
+) -> OpenSunResult<AnnualExposure> {
     validate_observer(&request.observer)?;
     if !(-2000..=6000).contains(&request.year) {
         return Err(Failure::malformed(format!(
@@ -231,14 +233,23 @@ pub fn annual_exposure(
         )));
     }
 
-    let prepared = prepare_scene(scene, terrain)?;
+    let owned_prepared;
+    let prepared = match prepared {
+        Some(p) => p,
+        None => {
+            owned_prepared = prepare_scene(scene, terrain)?;
+            &owned_prepared
+        }
+    };
     let (origin, ground_m) = observer_position_and_ground(scene, &request.observer, terrain)?;
     let day_ctx = SolarDayContext {
-        prepared: &prepared,
-        origin,
-        ground_m,
-        observer: &request.observer,
-        terrain,
+        sample: SampleContext {
+            prepared,
+            origin,
+            ground_m,
+            observer: &request.observer,
+            terrain,
+        },
         interval_minutes: request.interval_minutes,
     };
 
@@ -391,7 +402,7 @@ pub fn annual_exposure(
             cached
         } else {
             sky_view_with_leaf_mask(
-                &prepared,
+                prepared,
                 origin,
                 &request.observer,
                 &summary_leaf_mask,

@@ -9,6 +9,9 @@ use opensun_geometry::{Prism, RayHit, RoofMesh, Vec3, ray_vs_prism, ray_vs_roof_
 const AABB_PAD_M: f64 = 1e-6;
 const PARALLEL_RAY_EPS: f64 = 1e-15;
 const MAX_LEAF_OBSTACLES: usize = 4;
+/// Balanced median-split (`mid = start + count / 2`) over `<= usize::MAX` items yields worst-case
+/// tree depth `<= 64`, so a 64-slot explicit stack is mathematically sufficient for any slice.
+const BVH_STACK_CAPACITY: usize = 64;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Aabb3 {
@@ -133,73 +136,38 @@ impl RayAccel {
 
     #[inline]
     pub(crate) fn hits_aabb(&self, b: &Aabb3) -> bool {
-        if self.dir.u >= 0.0 && self.origin.u > b.max_u {
-            return false;
-        }
-        if self.dir.u <= 0.0 && self.origin.u < b.min_u {
+        if (self.dir.u >= 0.0 && self.origin.u > b.max_u)
+            || (self.dir.u <= 0.0 && self.origin.u < b.min_u)
+        {
             return false;
         }
 
         let mut t_min = 0.0_f64;
         let mut t_max = f64::INFINITY;
-
-        if self.parallel_e {
-            if self.origin.e < b.min_e || self.origin.e > b.max_e {
-                return false;
-            }
-        } else {
-            let t1 = (b.min_e - self.origin.e) * self.inv_e;
-            let t2 = (b.max_e - self.origin.e) * self.inv_e;
-            let (near, far) = if t1 < t2 { (t1, t2) } else { (t2, t1) };
-            if near > t_min {
-                t_min = near;
-            }
-            if far < t_max {
-                t_max = far;
-            }
-            if t_min > t_max {
-                return false;
-            }
-        }
-
-        if self.parallel_n {
-            if self.origin.n < b.min_n || self.origin.n > b.max_n {
-                return false;
-            }
-        } else {
-            let t1 = (b.min_n - self.origin.n) * self.inv_n;
-            let t2 = (b.max_n - self.origin.n) * self.inv_n;
-            let (near, far) = if t1 < t2 { (t1, t2) } else { (t2, t1) };
-            if near > t_min {
-                t_min = near;
-            }
-            if far < t_max {
-                t_max = far;
-            }
-            if t_min > t_max {
-                return false;
+        for (orig, inv, parallel, lo, hi) in [
+            (self.origin.e, self.inv_e, self.parallel_e, b.min_e, b.max_e),
+            (self.origin.n, self.inv_n, self.parallel_n, b.min_n, b.max_n),
+            (self.origin.u, self.inv_u, self.parallel_u, b.min_u, b.max_u),
+        ] {
+            if parallel {
+                if orig < lo || orig > hi {
+                    return false;
+                }
+            } else {
+                let t1 = (lo - orig) * inv;
+                let t2 = (hi - orig) * inv;
+                let (near, far) = if t1 < t2 { (t1, t2) } else { (t2, t1) };
+                if near > t_min {
+                    t_min = near;
+                }
+                if far < t_max {
+                    t_max = far;
+                }
+                if t_min > t_max {
+                    return false;
+                }
             }
         }
-
-        if self.parallel_u {
-            if self.origin.u < b.min_u || self.origin.u > b.max_u {
-                return false;
-            }
-        } else {
-            let t1 = (b.min_u - self.origin.u) * self.inv_u;
-            let t2 = (b.max_u - self.origin.u) * self.inv_u;
-            let (near, far) = if t1 < t2 { (t1, t2) } else { (t2, t1) };
-            if near > t_min {
-                t_min = near;
-            }
-            if far < t_max {
-                t_max = far;
-            }
-            if t_min > t_max {
-                return false;
-            }
-        }
-
         true
     }
 }
@@ -370,18 +338,24 @@ impl ObstacleBvh {
         node_idx
     }
 
-    /// True if any obstacle in the BVH blocks `ray` (short-circuits on first hit).
+    /// Shared BVH stack traversal with dynamic `upper_bound` obstacle-index pruning.
+    /// `on_hit(obstacle_idx)` may return `Some(new_upper_bound)` (`0` halts immediately;
+    /// `Some(obstacle_idx)` prunes higher indices for `first_index_hit`; `None` visits all hits).
     #[inline]
-    pub(crate) fn any_hit(&self, obstacles: &[PreparedObstacle], ray: &RayAccel) -> bool {
+    fn traverse<F>(&self, obstacles: &[PreparedObstacle], ray: &RayAccel, mut on_hit: F)
+    where
+        F: FnMut(usize) -> Option<usize>,
+    {
         if self.nodes.is_empty() {
-            return false;
+            return;
         }
-        let mut stack = [0_u32; 64];
+        let mut upper_bound = usize::MAX;
+        let mut stack = [0_u32; BVH_STACK_CAPACITY];
         let mut sp = 1_usize;
-        while sp > 0 {
+        while sp > 0 && upper_bound > 0 {
             sp -= 1;
             let node = &self.nodes[stack[sp] as usize];
-            if !ray.hits_aabb(&node.aabb) {
+            if node.min_obstacle_idx >= upper_bound || !ray.hits_aabb(&node.aabb) {
                 continue;
             }
             match node.kind {
@@ -389,21 +363,46 @@ impl ObstacleBvh {
                     let s = start as usize;
                     let e = s + (count as usize);
                     for item in &self.items[s..e] {
-                        if item.hits_obstacle(obstacles, ray) {
-                            return true;
+                        if item.obstacle_idx >= upper_bound {
+                            break;
+                        }
+                        if item.hits_obstacle(obstacles, ray)
+                            && let Some(next_bound) = on_hit(item.obstacle_idx)
+                        {
+                            upper_bound = upper_bound.min(next_bound);
+                            if upper_bound <= item.obstacle_idx {
+                                break;
+                            }
                         }
                     }
                 }
                 BvhNodeKind::Internal { left, right } => {
-                    if sp + 2 <= stack.len() {
+                    assert!(
+                        sp + 2 <= stack.len(),
+                        "balanced BVH traversal stack exceeded {BVH_STACK_CAPACITY}"
+                    );
+                    if self.nodes[right as usize].min_obstacle_idx < upper_bound {
                         stack[sp] = right;
-                        stack[sp + 1] = left;
-                        sp += 2;
+                        sp += 1;
+                    }
+                    if self.nodes[left as usize].min_obstacle_idx < upper_bound {
+                        stack[sp] = left;
+                        sp += 1;
                     }
                 }
             }
         }
-        false
+    }
+
+    /// True if any obstacle in the BVH blocks `ray` (short-circuits on first hit).
+    #[inline]
+    pub(crate) fn any_hit(&self, obstacles: &[PreparedObstacle], ray: &RayAccel) -> bool {
+        let mut hit = false;
+        self.traverse(obstacles, ray, |_| {
+            hit = true;
+            Some(0)
+        });
+        hit
     }
 
     /// Lowest `obstacle_idx` in `obstacles` hit by `ray` (matches linear scan order identically).
@@ -413,46 +412,11 @@ impl ObstacleBvh {
         obstacles: &[PreparedObstacle],
         ray: &RayAccel,
     ) -> Option<usize> {
-        if self.nodes.is_empty() {
-            return None;
-        }
         let mut best_idx = usize::MAX;
-        let mut stack = [0_u32; 64];
-        let mut sp = 1_usize;
-        while sp > 0 {
-            sp -= 1;
-            let node = &self.nodes[stack[sp] as usize];
-            if node.min_obstacle_idx >= best_idx || !ray.hits_aabb(&node.aabb) {
-                continue;
-            }
-            match node.kind {
-                BvhNodeKind::Leaf { start, count } => {
-                    let s = start as usize;
-                    let e = s + (count as usize);
-                    for item in &self.items[s..e] {
-                        if item.obstacle_idx >= best_idx {
-                            break;
-                        }
-                        if item.hits_obstacle(obstacles, ray) {
-                            best_idx = item.obstacle_idx;
-                            break;
-                        }
-                    }
-                }
-                BvhNodeKind::Internal { left, right } => {
-                    if sp + 2 <= stack.len() {
-                        if self.nodes[right as usize].min_obstacle_idx < best_idx {
-                            stack[sp] = right;
-                            sp += 1;
-                        }
-                        if self.nodes[left as usize].min_obstacle_idx < best_idx {
-                            stack[sp] = left;
-                            sp += 1;
-                        }
-                    }
-                }
-            }
-        }
+        self.traverse(obstacles, ray, |idx| {
+            best_idx = idx;
+            Some(idx)
+        });
         (best_idx != usize::MAX).then_some(best_idx)
     }
 
@@ -465,36 +429,10 @@ impl ObstacleBvh {
         out: &mut Vec<usize>,
     ) {
         out.clear();
-        if self.nodes.is_empty() {
-            return;
-        }
-        let mut stack = [0_u32; 64];
-        let mut sp = 1_usize;
-        while sp > 0 {
-            sp -= 1;
-            let node = &self.nodes[stack[sp] as usize];
-            if !ray.hits_aabb(&node.aabb) {
-                continue;
-            }
-            match node.kind {
-                BvhNodeKind::Leaf { start, count } => {
-                    let s = start as usize;
-                    let e = s + (count as usize);
-                    for item in &self.items[s..e] {
-                        if item.hits_obstacle(obstacles, ray) {
-                            out.push(item.obstacle_idx);
-                        }
-                    }
-                }
-                BvhNodeKind::Internal { left, right } => {
-                    if sp + 2 <= stack.len() {
-                        stack[sp] = right;
-                        stack[sp + 1] = left;
-                        sp += 2;
-                    }
-                }
-            }
-        }
+        self.traverse(obstacles, ray, |idx| {
+            out.push(idx);
+            None
+        });
         if out.len() > 1 {
             out.sort_unstable();
         }
