@@ -21,7 +21,7 @@ pub use footprint_overlap::{
 pub use geo::{AnalysisBBox, SolarDay, bbox_around, solar_day_window};
 pub use point_analysis::{
     AnalysisTimingsMs, AnnualAnalysis, AnnualAnalysisRequest, PointAnalysis, PointAnalysisRequest,
-    analyze_annual, analyze_point, update_point_analysis_instant,
+    analyze_annual, analyze_annual_with_prepared, analyze_point, analyze_point_with_prepared,
 };
 pub use scene_load::{
     BUILDINGS_LABEL, BUILDINGS_LICENCE, CITYJSON_LABEL, CITYJSON_LICENCE, CITYJSON_URL,
@@ -41,9 +41,9 @@ pub use opensun_shadow_cpu::{
     ExposureRequest, Interval, MonthlyExposureSummary, Observer, ObstacleClass, Occlusion,
     PointVisibility, PreparedScene, ProjectedShadowsOptions, SkyViewOptions, SkyViewResult,
     SpatialGridBBox, SpatialGridCell, SpatialGridRequest, SpatialGridResult, SunAngles,
-    TerrainInput, When, prepare_scene, projected_shadows_from_prepared,
-    projected_shadows_with_options, sky_view_factor, spatial_exposure_grid,
-    update_exposure_instant,
+    TerrainInput, When, annual_exposure_with_prepared, point_visibility_and_exposure_with_prepared,
+    prepare_scene, projected_shadows_from_prepared, projected_shadows_with_options,
+    sky_view_factor, spatial_exposure_grid,
 };
 pub use opensun_shadow_gpu::{
     ComputeBackend, GpuGridBuffers, GpuGridRawOutput, GpuParityReport, GpuParityTolerance,

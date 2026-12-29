@@ -214,22 +214,7 @@ fn clear_sky_ineichen_components(input: ClearSkyDniInput) -> Result<(f64, f64, f
 
 /// Clear-sky Global Horizontal Irradiance (GHI) in W/m², Ineichen & Perez (2002) eq. (7) + Erratum 73(4) p. 312.
 pub fn clear_sky_ghi_ineichen(input: ClearSkyDniInput) -> Result<f64, String> {
-    let (e0n, p_ratio) = validate_clear_sky_input(&input)?;
-    if input.altitude_rad <= 0.0 {
-        return Ok(0.0);
-    }
-    let am_abs = absolute_air_mass(input.altitude_rad, p_ratio)?;
-    let h = input.elevation_metres;
-    let fh1 = (-h / 8000.0).exp();
-    let fh2 = (-h / 1250.0).exp();
-    let cg1 = 5.09e-5 * h + 0.868;
-    let cg2 = 3.92e-5 * h + 0.0387;
-    let ghci = cg1
-        * e0n
-        * input.altitude_rad.sin()
-        * (-cg2 * am_abs * (fh1 + fh2 * (input.linke_turbidity - 1.0))).exp()
-        * (0.01 * am_abs.powf(1.8)).exp();
-    Ok(ghci.max(0.0))
+    Ok(clear_sky_ineichen_components(input)?.1)
 }
 
 /// Clear-sky `(GHI, DNI)` pair in W/m² evaluated in a single Ineichen-Perez (2002 + Erratum) pass.
@@ -342,6 +327,146 @@ fn validate_unit_fraction(val: f64, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Precomputed clear-sky Hay & Davies (1980) atmospheric and surface-geometry state for a single
+/// solar position, surface orientation, elevation, Linke turbidity, and ground albedo.
+///
+/// Centralizes Hay-Davies anisotropy, circumsolar transposition, and ground-reflection physics in
+/// `opensun-solar` while allowing 2D spatial grids and beam/ambient decompositions to evaluate
+/// many `(attenuation, svf_horizontal, svf_surface)` tuples without repeating Ineichen-Perez math.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PreparedClearSkyGti {
+    above_horizon: bool,
+    sin_alt: f64,
+    cos_incidence: f64,
+    cos_pos: f64,
+    rb: f64,
+    ground_vf: f64,
+    albedo: f64,
+    dni_wm2: f64,
+    ghi_wm2: f64,
+    dhi_wm2: f64,
+    ai: f64,
+}
+
+impl PreparedClearSkyGti {
+    /// Validate inputs and precompute clear-sky Ineichen-Perez + Hay-Davies geometric terms.
+    pub fn prepare(
+        altitude_rad: f64,
+        azimuth_rad: f64,
+        surface: Option<SurfaceOrientation>,
+        albedo: f64,
+        earth_sun_distance_au: f64,
+        elevation_metres: f64,
+        linke_turbidity: f64,
+    ) -> Result<Self, String> {
+        validate_unit_fraction(albedo, "albedo")?;
+        let cos_incidence = surface_cos_incidence(altitude_rad, azimuth_rad, surface)?;
+        let (e0n, ghi_wm2, dni_wm2) = clear_sky_ineichen_components(ClearSkyDniInput {
+            altitude_rad,
+            earth_sun_distance_au,
+            elevation_metres,
+            linke_turbidity,
+        })?;
+        if altitude_rad <= 0.0 {
+            return Ok(Self {
+                above_horizon: false,
+                sin_alt: 0.0,
+                cos_incidence,
+                cos_pos: 0.0,
+                rb: 0.0,
+                ground_vf: 0.0,
+                albedo,
+                dni_wm2: 0.0,
+                ghi_wm2: 0.0,
+                dhi_wm2: 0.0,
+                ai: 0.0,
+            });
+        }
+
+        let sin_alt = altitude_rad.sin();
+        let dhi_wm2 = (ghi_wm2 - dni_wm2 * sin_alt).max(0.0);
+        let ai = (dni_wm2 / e0n).clamp(0.0, 1.0);
+        let cos_pos = if cos_incidence <= SELF_SHADE_COS_EPS {
+            0.0
+        } else {
+            cos_incidence
+        };
+        let tilt_rad = surface.map_or(0.0, |s| s.tilt_rad);
+        let rb = if tilt_rad == 0.0 {
+            1.0
+        } else {
+            let min_sin_alt = (5.0 * PI / 180.0).sin();
+            cos_pos / sin_alt.max(min_sin_alt)
+        };
+        let ground_vf = ((1.0 - tilt_rad.cos()) * 0.5).max(0.0);
+
+        Ok(Self {
+            above_horizon: true,
+            sin_alt,
+            cos_incidence,
+            cos_pos,
+            rb,
+            ground_vf,
+            albedo,
+            dni_wm2,
+            ghi_wm2,
+            dhi_wm2,
+            ai,
+        })
+    }
+
+    /// Evaluate Hay-Davies [`GlobalTiltedIrradiance`] for given beam transmission and SVFs.
+    #[inline]
+    pub fn evaluate(
+        &self,
+        attenuation: f64,
+        svf_horizontal: f64,
+        svf_surface: f64,
+    ) -> Result<GlobalTiltedIrradiance, String> {
+        validate_unit_fraction(attenuation, "attenuation")?;
+        validate_unit_fraction(svf_horizontal, "svf_horizontal")?;
+        validate_unit_fraction(svf_surface, "svf_surface")?;
+
+        if !self.above_horizon {
+            return Ok(GlobalTiltedIrradiance {
+                dni_wm2: 0.0,
+                ghi_wm2: 0.0,
+                dhi_wm2: 0.0,
+                cos_incidence: self.cos_incidence,
+                poa_direct_wm2: 0.0,
+                poa_diffuse_circumsolar_wm2: 0.0,
+                poa_diffuse_isotropic_wm2: 0.0,
+                poa_diffuse_wm2: 0.0,
+                poa_reflected_wm2: 0.0,
+                gti_wm2: 0.0,
+            });
+        }
+
+        let poa_direct_wm2 = attenuation * self.dni_wm2 * self.cos_pos;
+        let poa_diffuse_circumsolar_wm2 = attenuation * self.dhi_wm2 * self.ai * self.rb;
+        let poa_diffuse_isotropic_wm2 = self.dhi_wm2 * (1.0 - self.ai) * svf_surface;
+        let poa_diffuse_wm2 = poa_diffuse_circumsolar_wm2 + poa_diffuse_isotropic_wm2;
+
+        let ground_incident_wm2 =
+            attenuation * self.dni_wm2 * self.sin_alt + self.dhi_wm2 * svf_horizontal;
+        let poa_reflected_wm2 = self.albedo * ground_incident_wm2 * self.ground_vf;
+        let gti_wm2 = poa_direct_wm2 + poa_diffuse_wm2 + poa_reflected_wm2;
+
+        Ok(GlobalTiltedIrradiance {
+            dni_wm2: self.dni_wm2,
+            ghi_wm2: self.ghi_wm2,
+            dhi_wm2: self.dhi_wm2,
+            cos_incidence: self.cos_incidence,
+            poa_direct_wm2,
+            poa_diffuse_circumsolar_wm2,
+            poa_diffuse_isotropic_wm2,
+            poa_diffuse_wm2,
+            poa_reflected_wm2,
+            gti_wm2,
+        })
+    }
+}
+
 /// Hay & Davies (1980) anisotropic sky + obstacle-masked SVF + shaded-ground albedo
 /// Global Tilted Irradiance (`GTI = Direct POA + Circumsolar Diffuse + Isotropic Sky Diffuse + Ground Reflected`).
 pub fn global_tilted_irradiance(
@@ -350,72 +475,17 @@ pub fn global_tilted_irradiance(
     validate_unit_fraction(input.attenuation, "attenuation")?;
     validate_unit_fraction(input.svf_horizontal, "svf_horizontal")?;
     validate_unit_fraction(input.svf_surface, "svf_surface")?;
-    validate_unit_fraction(input.albedo, "albedo")?;
 
-    let cos_incidence =
-        surface_cos_incidence(input.altitude_rad, input.azimuth_rad, input.surface)?;
-    let cs_input = ClearSkyDniInput {
-        altitude_rad: input.altitude_rad,
-        earth_sun_distance_au: input.earth_sun_distance_au,
-        elevation_metres: input.elevation_metres,
-        linke_turbidity: input.linke_turbidity,
-    };
-    let (e0n, ghi_wm2, dni_wm2) = clear_sky_ineichen_components(cs_input)?;
-    if input.altitude_rad <= 0.0 {
-        return Ok(GlobalTiltedIrradiance {
-            dni_wm2: 0.0,
-            ghi_wm2: 0.0,
-            dhi_wm2: 0.0,
-            cos_incidence,
-            poa_direct_wm2: 0.0,
-            poa_diffuse_circumsolar_wm2: 0.0,
-            poa_diffuse_isotropic_wm2: 0.0,
-            poa_diffuse_wm2: 0.0,
-            poa_reflected_wm2: 0.0,
-            gti_wm2: 0.0,
-        });
-    }
-
-    let sin_alt = input.altitude_rad.sin();
-    let dhi_wm2 = (ghi_wm2 - dni_wm2 * sin_alt).max(0.0);
-
-    let ai = (dni_wm2 / e0n).clamp(0.0, 1.0);
-    let cos_pos = if cos_incidence <= SELF_SHADE_COS_EPS {
-        0.0
-    } else {
-        cos_incidence
-    };
-    let poa_direct_wm2 = input.attenuation * dni_wm2 * cos_pos;
-
-    let tilt_rad = input.surface.map_or(0.0, |s| s.tilt_rad);
-    let rb = if tilt_rad == 0.0 {
-        1.0
-    } else {
-        let min_sin_alt = (5.0 * PI / 180.0).sin();
-        cos_pos / sin_alt.max(min_sin_alt)
-    };
-    let poa_diffuse_circumsolar_wm2 = input.attenuation * dhi_wm2 * ai * rb;
-    let poa_diffuse_isotropic_wm2 = dhi_wm2 * (1.0 - ai) * input.svf_surface;
-    let poa_diffuse_wm2 = poa_diffuse_circumsolar_wm2 + poa_diffuse_isotropic_wm2;
-
-    let ground_vf = ((1.0 - tilt_rad.cos()) * 0.5).max(0.0);
-    let ground_incident_wm2 =
-        input.attenuation * dni_wm2 * sin_alt + dhi_wm2 * input.svf_horizontal;
-    let poa_reflected_wm2 = input.albedo * ground_incident_wm2 * ground_vf;
-    let gti_wm2 = poa_direct_wm2 + poa_diffuse_wm2 + poa_reflected_wm2;
-
-    Ok(GlobalTiltedIrradiance {
-        dni_wm2,
-        ghi_wm2,
-        dhi_wm2,
-        cos_incidence,
-        poa_direct_wm2,
-        poa_diffuse_circumsolar_wm2,
-        poa_diffuse_isotropic_wm2,
-        poa_diffuse_wm2,
-        poa_reflected_wm2,
-        gti_wm2,
-    })
+    PreparedClearSkyGti::prepare(
+        input.altitude_rad,
+        input.azimuth_rad,
+        input.surface,
+        input.albedo,
+        input.earth_sun_distance_au,
+        input.elevation_metres,
+        input.linke_turbidity,
+    )?
+    .evaluate(input.attenuation, input.svf_horizontal, input.svf_surface)
 }
 
 /// NREL PVWatts v5 linear array specification (`capacity_kwp > 0`, `system_loss_fraction` in `[0, 1)`).

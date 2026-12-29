@@ -13,8 +13,8 @@ use opensun_shadow_gpu::{
     SPATIAL_GRID_WGSL, emulate_wgsl_f32, pack_spatial_grid_buffers, validate_gpu_parity,
 };
 use opensun_solar::{
-    DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, GlobalTiltedIrradianceInput, SunPositionInput,
-    SurfaceOrientation, get_sun_position, global_tilted_irradiance,
+    DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, PreparedClearSkyGti, SunPositionInput,
+    SurfaceOrientation, get_sun_position,
 };
 use serde::{Deserialize, Serialize};
 
@@ -328,47 +328,24 @@ fn compute_day_gti_coeffs(q: DayGtiQuery) -> (f64, f64, f64) {
             longitude: q.lon,
             timestamp: t,
         });
-        if pos.altitude > 0.0 {
-            if let Ok(shaded_iso) = global_tilted_irradiance(GlobalTiltedIrradianceInput {
-                altitude_rad: pos.altitude,
-                azimuth_rad: pos.azimuth,
-                attenuation: 0.0,
-                surface: q.surface,
-                svf_horizontal: 0.0,
-                svf_surface: 1.0,
-                albedo: DEFAULT_ALBEDO,
-                earth_sun_distance_au: pos.earth_sun_distance_au,
-                elevation_metres: q.elevation_metres,
-                linke_turbidity: q.linke_turbidity,
-            }) {
+        if pos.altitude > 0.0
+            && let Ok(prepared) = PreparedClearSkyGti::prepare(
+                pos.altitude,
+                pos.azimuth,
+                q.surface,
+                DEFAULT_ALBEDO,
+                pos.earth_sun_distance_au,
+                q.elevation_metres,
+                q.linke_turbidity,
+            )
+        {
+            if let Ok(shaded_iso) = prepared.evaluate(0.0, 0.0, 1.0) {
                 iso_wh_coeff += shaded_iso.poa_diffuse_isotropic_wm2 * q.dt_hours;
             }
-            if let Ok(shaded_refl) = global_tilted_irradiance(GlobalTiltedIrradianceInput {
-                altitude_rad: pos.altitude,
-                azimuth_rad: pos.azimuth,
-                attenuation: 0.0,
-                surface: q.surface,
-                svf_horizontal: 1.0,
-                svf_surface: 0.0,
-                albedo: DEFAULT_ALBEDO,
-                earth_sun_distance_au: pos.earth_sun_distance_au,
-                elevation_metres: q.elevation_metres,
-                linke_turbidity: q.linke_turbidity,
-            }) {
+            if let Ok(shaded_refl) = prepared.evaluate(0.0, 1.0, 0.0) {
                 diff_refl_wh_coeff += shaded_refl.poa_reflected_wm2 * q.dt_hours;
             }
-            if let Ok(unshaded) = global_tilted_irradiance(GlobalTiltedIrradianceInput {
-                altitude_rad: pos.altitude,
-                azimuth_rad: pos.azimuth,
-                attenuation: 1.0,
-                surface: q.surface,
-                svf_horizontal: 0.0,
-                svf_surface: 0.0,
-                albedo: DEFAULT_ALBEDO,
-                earth_sun_distance_au: pos.earth_sun_distance_au,
-                elevation_metres: q.elevation_metres,
-                linke_turbidity: q.linke_turbidity,
-            }) {
+            if let Ok(unshaded) = prepared.evaluate(1.0, 0.0, 0.0) {
                 unshaded_direct_wh += unshaded.poa_direct_wm2 * q.dt_hours;
                 unshaded_beam_coupled_wh += unshaded.gti_wm2 * q.dt_hours;
             }

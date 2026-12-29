@@ -12,11 +12,11 @@ pub mod visibility;
 
 pub use annual::{
     AnnualExposure, AnnualExposureRequest, AnnualSamplingMode, CardinalDaySummary, CardinalDays,
-    MonthlyExposureSummary, annual_exposure,
+    MonthlyExposureSummary, annual_exposure, annual_exposure_with_prepared,
 };
 pub use exposure::{
     Exposure, ExposureRequest, Interval, point_exposure, point_exposure_in_window,
-    point_visibility_and_exposure_in_window, update_exposure_instant,
+    point_visibility_and_exposure_in_window, point_visibility_and_exposure_with_prepared,
 };
 pub use grid::{
     MAX_SPATIAL_GRID_CELLS, SpatialGridBBox, SpatialGridCell, SpatialGridRequest,

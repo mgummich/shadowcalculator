@@ -14,14 +14,12 @@ pub use opensun_data_model::MAX_SPATIAL_GRID_CELLS;
 use opensun_data_model::{Failure, OpenSunResult, Scene};
 use opensun_geometry::Vec3;
 use opensun_solar::{
-    ClearSkyDniInput, DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, MAX_TEMPORAL_SAMPLES,
-    MIN_TEMPORAL_INTERVAL_MINUTES, SELF_SHADE_COS_EPS, SurfaceOrientation,
-    clear_sky_ghi_and_dni_ineichen, extraterrestrial_normal_irradiance, surface_cos_incidence,
+    DEFAULT_ALBEDO, DEFAULT_LINKE_TURBIDITY, MAX_TEMPORAL_SAMPLES, MIN_TEMPORAL_INTERVAL_MINUTES,
+    PreparedClearSkyGti, SELF_SHADE_COS_EPS, SurfaceOrientation, surface_cos_incidence,
     surface_normal_enu,
 };
 use opensun_terrain::{HorizonMarchOptions, is_sun_blocked_by_terrain, march_terrain_horizon};
 use serde::{Deserialize, Serialize};
-use std::f64::consts::PI;
 
 const FAST_SVF_CELL_THRESHOLD: usize = 256;
 
@@ -161,22 +159,12 @@ fn validate_grid_request(request: &SpatialGridRequest) -> OpenSunResult<usize> {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct ElevationClearSky {
-    dni_wm2: f64,
-    dhi_wm2: f64,
-    ai: f64,
-}
-
-#[derive(Debug, Clone, Copy)]
 struct PrecomputedGridSample {
     resolved: ResolvedSun,
     dir: Vec3,
-    cos_pos: f64,
-    sin_alt: f64,
-    rb: f64,
+    surface: Option<SurfaceOrientation>,
     self_shaded: bool,
-    e0n: f64,
-    cached_elev: Option<(u64, ElevationClearSky)>,
+    cached_elev: Option<(u64, PreparedClearSkyGti)>,
 }
 
 impl PrecomputedGridSample {
@@ -186,28 +174,11 @@ impl PrecomputedGridSample {
             .map_err(Failure::malformed)?;
         let tilt_rad = surface.map_or(0.0, |s| s.tilt_rad);
         let self_shaded = tilt_rad > 0.0 && cos_inc <= SELF_SHADE_COS_EPS;
-        let cos_pos = if cos_inc <= SELF_SHADE_COS_EPS {
-            0.0
-        } else {
-            cos_inc
-        };
-        let sin_alt = sun.altitude_rad.sin();
-        let rb = if tilt_rad == 0.0 {
-            1.0
-        } else {
-            let min_sin_alt = (5.0 * PI / 180.0).sin();
-            cos_pos / sin_alt.max(min_sin_alt)
-        };
-        let e0n = extraterrestrial_normal_irradiance(resolved.earth_sun_distance_au)
-            .map_err(Failure::malformed)?;
         Ok(Self {
             resolved,
             dir: sun_direction_enu(sun),
-            cos_pos,
-            sin_alt,
-            rb,
+            surface,
             self_shaded,
-            e0n,
             cached_elev: None,
         })
     }
@@ -217,30 +188,25 @@ impl PrecomputedGridSample {
         &mut self,
         elevation_metres: f64,
         linke_turbidity: f64,
-    ) -> OpenSunResult<ElevationClearSky> {
+    ) -> OpenSunResult<PreparedClearSkyGti> {
         let elev_bits = elevation_metres.to_bits();
         if let Some((bits, cached)) = self.cached_elev
             && bits == elev_bits
         {
             return Ok(cached);
         }
-        let cs_input = ClearSkyDniInput {
-            altitude_rad: self.resolved.sun.altitude_rad,
-            earth_sun_distance_au: self.resolved.earth_sun_distance_au,
+        let prepared = PreparedClearSkyGti::prepare(
+            self.resolved.sun.altitude_rad,
+            self.resolved.sun.azimuth_rad,
+            self.surface,
+            DEFAULT_ALBEDO,
+            self.resolved.earth_sun_distance_au,
             elevation_metres,
             linke_turbidity,
-        };
-        let (ghi_wm2, dni_wm2) =
-            clear_sky_ghi_and_dni_ineichen(cs_input).map_err(Failure::malformed)?;
-        let dhi_wm2 = (ghi_wm2 - dni_wm2 * self.sin_alt).max(0.0);
-        let ai = (dni_wm2 / self.e0n).clamp(0.0, 1.0);
-        let terms = ElevationClearSky {
-            dni_wm2,
-            dhi_wm2,
-            ai,
-        };
-        self.cached_elev = Some((elev_bits, terms));
-        Ok(terms)
+        )
+        .map_err(Failure::malformed)?;
+        self.cached_elev = Some((elev_bits, prepared));
+        Ok(prepared)
     }
 }
 
@@ -260,8 +226,6 @@ pub fn spatial_exposure_grid(
     let step_ms = request.interval_minutes * 60_000.0;
     let dt_hours = request.interval_minutes / 60.0;
     let linke_turbidity = request.linke_turbidity.unwrap_or(DEFAULT_LINKE_TURBIDITY);
-    let tilt_rad = request.surface.map_or(0.0, |s| s.tilt_rad);
-    let ground_vf = ((1.0 - tilt_rad.cos()) * 0.5).max(0.0);
 
     let mut samples: Vec<ResolvedSun> = Vec::new();
     for k in 0..=MAX_TEMPORAL_SAMPLES {
@@ -399,18 +363,13 @@ pub fn spatial_exposure_grid(
                     sunny_samples += 1;
                 }
 
-                let cs = sample.clear_sky_at(elevation_metres, linke_turbidity)?;
-                let poa_direct_wm2 = attenuation * cs.dni_wm2 * sample.cos_pos;
-                let poa_diffuse_circumsolar_wm2 = attenuation * cs.dhi_wm2 * cs.ai * sample.rb;
-                let poa_diffuse_isotropic_wm2 = cs.dhi_wm2 * (1.0 - cs.ai) * svf_s;
-                let poa_diffuse_wm2 = poa_diffuse_circumsolar_wm2 + poa_diffuse_isotropic_wm2;
-                let ground_incident_wm2 =
-                    attenuation * cs.dni_wm2 * sample.sin_alt + cs.dhi_wm2 * svf_h;
-                let poa_reflected_wm2 = DEFAULT_ALBEDO * ground_incident_wm2 * ground_vf;
-                let gti_wm2 = poa_direct_wm2 + poa_diffuse_wm2 + poa_reflected_wm2;
+                let gti = sample
+                    .clear_sky_at(elevation_metres, linke_turbidity)?
+                    .evaluate(attenuation, svf_h, svf_s)
+                    .map_err(Failure::malformed)?;
 
-                sum_direct_wm2 += poa_direct_wm2;
-                sum_global_wm2 += gti_wm2;
+                sum_direct_wm2 += gti.poa_direct_wm2;
+                sum_global_wm2 += gti.gti_wm2;
             }
 
             let direct_sun_hours = (sunny_samples as f64) * dt_hours;

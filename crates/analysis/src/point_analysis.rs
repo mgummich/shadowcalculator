@@ -7,8 +7,8 @@ use crate::scene_load::{LoadedScene, SourceInfo};
 use opensun_data_model::{Failure, OpenSunResult};
 use opensun_shadow_cpu::{
     AnnualExposure, AnnualExposureRequest, AnnualSamplingMode, Exposure, ExposureRequest, Interval,
-    Observer, PointVisibility, PreparedScene, annual_exposure,
-    point_visibility_and_exposure_in_window, update_exposure_instant,
+    Observer, PointVisibility, PreparedScene, annual_exposure_with_prepared,
+    point_visibility_and_exposure_with_prepared,
 };
 use opensun_solar::SurfaceOrientation;
 use serde::{Deserialize, Serialize};
@@ -66,6 +66,17 @@ pub fn analyze_point(
     r: &PointAnalysisRequest<'_>,
     clock: &dyn Clock,
 ) -> OpenSunResult<PointAnalysis> {
+    analyze_point_with_prepared(r, None, clock)
+}
+
+/// Stateless point visibility and solar-day exposure analysis, optionally reusing an
+/// already-prepared [`PreparedScene`] so interactive UI updates skip 3D roof re-triangulation
+/// and BVH construction while preserving full Linke turbidity and limitation semantics.
+pub fn analyze_point_with_prepared(
+    r: &PointAnalysisRequest<'_>,
+    prepared: Option<&PreparedScene>,
+    clock: &dyn Clock,
+) -> OpenSunResult<PointAnalysis> {
     let interval_minutes = r.interval_minutes.unwrap_or(DEFAULT_INTERVAL_MINUTES);
     if !interval_minutes.is_finite() || interval_minutes <= 0.0 {
         return Err(Failure::malformed(format!(
@@ -95,8 +106,9 @@ pub fn analyze_point(
     let t0 = clock.now_ms();
     let step_ms = interval_minutes * 60_000.0;
     let (sample_start, sample_end) = solar_day_sample_bounds(day, step_ms);
-    let (visibility, exposure) = point_visibility_and_exposure_in_window(
+    let (visibility, exposure) = point_visibility_and_exposure_with_prepared(
         &r.loaded.scene,
+        prepared,
         &ExposureRequest {
             observer,
             start: sample_start,
@@ -129,50 +141,6 @@ pub fn analyze_point(
     })
 }
 
-/// Fast interactive update of an existing [`PointAnalysis`] at a new `timestamp` within the same
-/// solar day, reusing `prepared` and the already-integrated daily `Exposure` curve.
-pub fn update_point_analysis_instant(
-    prev: &PointAnalysis,
-    loaded: &LoadedScene,
-    prepared: &PreparedScene,
-    lon: f64,
-    lat: f64,
-    timestamp: f64,
-    clock: &dyn Clock,
-) -> OpenSunResult<PointAnalysis> {
-    let observer = Observer {
-        lon,
-        lat,
-        height_above_ground: prev.observer_height_metres,
-        surface: prev.surface,
-        linke_turbidity: None,
-    };
-    let t0 = clock.now_ms();
-    let (visibility, exposure) = update_exposure_instant(
-        &loaded.scene,
-        prepared,
-        &prev.exposure,
-        &observer,
-        timestamp,
-        loaded.terrain.as_ref(),
-    )?;
-    let vis_ms = (clock.now_ms() - t0).max(0.0);
-    let failures = dedupe_failures(&visibility.limitations, &exposure.limitations);
-    Ok(PointAnalysis {
-        visibility,
-        exposure,
-        observer_height_metres: prev.observer_height_metres,
-        surface: prev.surface,
-        day: prev.day,
-        sources: prev.sources.clone(),
-        failures,
-        timings_ms: AnalysisTimingsMs {
-            visibility: vis_ms,
-            exposure: prev.timings_ms.exposure,
-        },
-    })
-}
-
 pub struct AnnualAnalysisRequest<'a> {
     pub loaded: &'a LoadedScene,
     pub lon: f64,
@@ -200,6 +168,15 @@ pub fn analyze_annual(
     r: &AnnualAnalysisRequest<'_>,
     clock: &dyn Clock,
 ) -> OpenSunResult<AnnualAnalysis> {
+    analyze_annual_with_prepared(r, None, clock)
+}
+
+/// Stateless annual exposure analysis, optionally reusing an already-prepared [`PreparedScene`].
+pub fn analyze_annual_with_prepared(
+    r: &AnnualAnalysisRequest<'_>,
+    prepared: Option<&PreparedScene>,
+    clock: &dyn Clock,
+) -> OpenSunResult<AnnualAnalysis> {
     if !r.lon.is_finite() || !(-180.0..=180.0).contains(&r.lon) {
         return Err(Failure::malformed(format!("lon out of range: {}", r.lon)));
     }
@@ -225,7 +202,8 @@ pub fn analyze_annual(
         mode: r.mode.unwrap_or(AnnualSamplingMode::MonthlyRepresentative),
     };
     let t0 = clock.now_ms();
-    let annual = annual_exposure(&r.loaded.scene, &req, r.loaded.terrain.as_ref())?;
+    let annual =
+        annual_exposure_with_prepared(&r.loaded.scene, prepared, &req, r.loaded.terrain.as_ref())?;
     let elapsed_ms = (clock.now_ms() - t0).max(0.0);
 
     Ok(AnnualAnalysis {

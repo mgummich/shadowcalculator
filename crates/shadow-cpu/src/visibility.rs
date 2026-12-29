@@ -190,18 +190,29 @@ pub fn observer_position(
     Ok(observer_position_and_ground(scene, observer, terrain)?.0)
 }
 
+pub(crate) struct SampleContext<'a> {
+    pub prepared: &'a PreparedScene,
+    pub origin: Vec3,
+    pub ground_m: f64,
+    pub observer: &'a Observer,
+    pub terrain: Option<&'a TerrainInput>,
+}
+
 /// Core per-sample visibility evaluation returning ONLY sample-specific limitations
 /// (terrain horizon truncation and hit vegetation phenology caveats), avoiding per-sample
-/// cloning of `prepared.limitations` inside temporal loops.
+/// cloning of `prepared.limitations` inside temporal loops. When `include_occlusion_ids` is
+/// `false`, skips allocating obstacle ID strings and short-circuits building tests on first hit.
 pub(crate) fn visibility_sample_only(
-    prepared: &PreparedScene,
-    origin: Vec3,
-    ground_m: f64,
-    observer: &Observer,
+    ctx: &SampleContext<'_>,
     resolved: ResolvedSun,
     svf: (f64, f64),
-    terrain: Option<&TerrainInput>,
+    include_occlusion_ids: bool,
 ) -> OpenSunResult<PointVisibility> {
+    let prepared = ctx.prepared;
+    let origin = ctx.origin;
+    let ground_m = ctx.ground_m;
+    let observer = ctx.observer;
+    let terrain = ctx.terrain;
     let sun = resolved.sun;
     let cos_inc = surface_cos_incidence(sun.altitude_rad, sun.azimuth_rad, observer.surface)
         .map_err(Failure::malformed)?;
@@ -294,14 +305,18 @@ pub(crate) fn visibility_sample_only(
     let dir = sun_direction_enu(sun);
     let accel = prepared.accel();
     let ray = RayAccel::new(origin, dir);
-    if let Some(b_idx) = accel.buildings.first_index_hit(&prepared.buildings, &ray) {
-        return finish(
-            Occlusion::Building {
-                obstacle_id: prepared.buildings[b_idx].id.clone(),
-            },
-            0.0,
-            sample_limitations,
-        );
+    if include_occlusion_ids {
+        if let Some(b_idx) = accel.buildings.first_index_hit(&prepared.buildings, &ray) {
+            return finish(
+                Occlusion::Building {
+                    obstacle_id: prepared.buildings[b_idx].id.clone(),
+                },
+                0.0,
+                sample_limitations,
+            );
+        }
+    } else if accel.buildings.any_hit(&prepared.buildings, &ray) {
+        return finish(Occlusion::Clear, 0.0, sample_limitations);
     }
 
     if prepared.vegetation.is_empty() {
@@ -314,6 +329,7 @@ pub(crate) fn visibility_sample_only(
         .collect_hits(&prepared.vegetation, &ray, &mut hit_veg_indices);
 
     let mut hit_ids = Vec::new();
+    let mut hit_any = false;
     let mut attenuation = 1.0;
     for v_idx in hit_veg_indices {
         let v = &prepared.vegetation[v_idx];
@@ -324,14 +340,21 @@ pub(crate) fn visibility_sample_only(
         if let Some(lim) = phenology_lim {
             sample_limitations.push(lim);
         }
-        hit_ids.push(v.id.clone());
+        hit_any = true;
+        if include_occlusion_ids {
+            hit_ids.push(v.id.clone());
+        }
         attenuation *= eff;
     }
 
-    if !hit_ids.is_empty() {
+    if hit_any {
         finish(
-            Occlusion::Vegetation {
-                obstacle_ids: hit_ids,
+            if include_occlusion_ids {
+                Occlusion::Vegetation {
+                    obstacle_ids: hit_ids,
+                }
+            } else {
+                Occlusion::Clear
             },
             attenuation,
             sample_limitations,
@@ -366,13 +389,16 @@ pub fn visibility_at(
         terrain,
     )?;
     let mut result = visibility_sample_only(
-        prepared,
-        origin,
-        ground_m,
-        observer,
+        &SampleContext {
+            prepared,
+            origin,
+            ground_m,
+            observer,
+            terrain,
+        },
         resolved,
         (svf.svf_horizontal, svf.svf_surface),
-        terrain,
+        true,
     )?;
     let mut full_limitations = prepared.limitations.clone();
     full_limitations.extend(result.limitations);
@@ -400,13 +426,16 @@ pub fn point_sun_visibility(
         terrain,
     )?;
     let mut result = visibility_sample_only(
-        &prepared,
-        origin,
-        ground_m,
-        observer,
+        &SampleContext {
+            prepared: &prepared,
+            origin,
+            ground_m,
+            observer,
+            terrain,
+        },
         resolved,
         (svf.svf_horizontal, svf.svf_surface),
-        terrain,
+        true,
     )?;
     let mut full_limitations = prepared.limitations;
     full_limitations.extend(result.limitations);
